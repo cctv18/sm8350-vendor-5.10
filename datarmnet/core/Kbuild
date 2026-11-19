@@ -1,10 +1,13 @@
 ifneq (, $(filter y, $(CONFIG_ARCH_LAHAINA) $(CONFIG_ARCH_WAIPIO)))
 ccflags-y	+= -DRMNET_LA_PLATFORM
+ccflags-y	+= -DTRACE_INCLUDE_PATH=$(src)
 endif
 
 ifeq ($(CONFIG_ARCH_SDXNIGHTJAR), y)
 ccflags-y	+= -DRMNET_TRACE_INCLUDE_LE
 endif
+
+ccflags-y	+= -I$(src)
 
 obj-m += rmnet_core.o
 obj-m += rmnet_ctl.o

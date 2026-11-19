@@ -35,7 +35,7 @@ include $(CAMERA_KERNEL_ROOT)/config/shima.mk
 endif
 
 # List of all camera-kernel headers
-cam_include_dirs := $(shell dirname `find $(CAMERA_KERNEL_ROOT) -name '*.h'` | uniq)
+cam_include_dirs := $(shell dirname `find -H $(CAMERA_KERNEL_ROOT) -type f -name '*.h'` | uniq)
 
 # Include UAPI headers
 USERINCLUDE +=                              \
