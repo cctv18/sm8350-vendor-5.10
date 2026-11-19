@@ -3,6 +3,7 @@
  */
 
 #undef TRACE_SYSTEM
+#undef TRACE_INCLUDE_PATH
 #define TRACE_SYSTEM wda
 #define TRACE_INCLUDE_PATH .
 #define TRACE_INCLUDE_FILE wda

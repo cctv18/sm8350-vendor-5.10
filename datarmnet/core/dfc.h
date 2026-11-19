@@ -11,6 +11,7 @@
  */
 
 #undef TRACE_SYSTEM
+#undef TRACE_INCLUDE_PATH
 #define TRACE_SYSTEM dfc
 #define TRACE_INCLUDE_PATH .
 #define TRACE_INCLUDE_FILE dfc

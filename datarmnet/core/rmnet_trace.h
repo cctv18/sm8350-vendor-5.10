@@ -3,6 +3,7 @@
  */
 #include <linux/version.h>
 #undef TRACE_SYSTEM
+#undef TRACE_INCLUDE_PATH
 #define TRACE_SYSTEM rmnet
 #define TRACE_INCLUDE_PATH .
 #define TRACE_INCLUDE_FILE rmnet_trace
