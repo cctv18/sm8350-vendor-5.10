@@ -1,6 +1,5 @@
 ifneq (, $(filter y, $(CONFIG_ARCH_LAHAINA) $(CONFIG_ARCH_WAIPIO)))
 ccflags-y	+= -DRMNET_LA_PLATFORM
-ccflags-y	+= -DTRACE_INCLUDE_PATH=$(src)
 endif
 
 ifeq ($(CONFIG_ARCH_SDXNIGHTJAR), y)
