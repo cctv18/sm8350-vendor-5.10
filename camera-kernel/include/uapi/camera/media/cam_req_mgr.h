@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
- * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef __UAPI_LINUX_CAM_REQ_MGR_H
@@ -10,7 +10,7 @@
 #include <linux/types.h>
 #include <linux/ioctl.h>
 #include <linux/media.h>
-#include <media/cam_defs.h>
+#include <camera/media/cam_defs.h>
 
 #define CAM_REQ_MGR_VNODE_NAME "cam-req-mgr-devnode"
 
@@ -32,7 +32,6 @@
 #define CAM_CUSTOM_DEVICE_TYPE    (CAM_DEVICE_TYPE_BASE + 14)
 #define CAM_OPE_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 15)
 #define CAM_TFE_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 16)
-#define CAM_CRE_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 17)
 
 /* cam_req_mgr hdl info */
 #define CAM_REQ_MGR_HDL_IDX_POS           8
@@ -439,38 +438,19 @@ struct cam_mem_cache_ops_cmd {
 #define CAM_REQ_MGR_ERROR_TYPE_PAGE_FAULT       6
 
 /**
- * Request Manager : Error codes
- * @CAM_REQ_MGR_ISP_UNREPORTED_ERROR         : No Error Code reported
- * @CAM_REQ_MGR_LINK_STALLED_ERROR           : Unable to apply requests on link
- * @CAM_REQ_MGR_CSID_FATAL_ERROR             : CSID FATAL Error
- * @CAM_REQ_MGR_CSID_FIFO_OVERFLOW_ERROR     : CSID FIFO Overflow
- * @CAM_REQ_MGR_CSID_RECOVERY_OVERFLOW_ERROR : CSID Recovery Overflow
- * @CAM_REQ_MGR_CSID_PIXEL_COUNT_MISMATCH    : CSID Pixel Count Mismatch
- */
-#define CAM_REQ_MGR_ISP_UNREPORTED_ERROR                 0
-#define CAM_REQ_MGR_LINK_STALLED_ERROR                   BIT(0)
-#define CAM_REQ_MGR_CSID_FATAL_ERROR                     BIT(1)
-#define CAM_REQ_MGR_CSID_FIFO_OVERFLOW_ERROR             BIT(2)
-#define CAM_REQ_MGR_CSID_RECOVERY_OVERFLOW_ERROR         BIT(3)
-#define CAM_REQ_MGR_CSID_PIXEL_COUNT_MISMATCH            BIT(5)
-
-/**
  * struct cam_req_mgr_error_msg
  * @error_type: type of error
  * @request_id: request id of frame
  * @device_hdl: device handle
  * @linke_hdl: link_hdl
  * @resource_size: size of the resource
- * @error_code: Error code reported by the event.
- *              Note: This field is a bit field.
  */
 struct cam_req_mgr_error_msg {
 	__u32 error_type;
 	__u32 request_id;
 	__s32 device_hdl;
 	__s32 link_hdl;
-	__u32 resource_size;
-	__u32 error_code;
+	__u64 resource_size;
 };
 
 /**

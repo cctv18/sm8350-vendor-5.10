@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -46,10 +46,7 @@ struct cam_sfe_top_priv {
 	struct cam_axi_vote             applied_axi_vote;
 	struct cam_sfe_core_cfg         core_cfg;
 	uint32_t                        sfe_debug_cfg;
-	uint32_t                        sensor_sel_diag_cfg;
 	spinlock_t                      spin_lock;
-	struct cam_sfe_top_module_desc *module_desc;
-	struct cam_sfe_wr_client_desc  *wr_client_desc;
 };
 
 struct cam_sfe_path_data {
@@ -58,7 +55,6 @@ struct cam_sfe_path_data {
 	struct cam_hw_intf                       *hw_intf;
 	struct cam_sfe_top_priv                  *top_priv;
 	struct cam_sfe_top_common_reg_offset     *common_reg;
-	struct cam_sfe_top_common_reg_data       *common_reg_data;
 	struct cam_sfe_modules_common_reg_offset *modules_reg;
 	struct cam_sfe_path_common_reg_data      *path_reg_data;
 	struct cam_hw_soc_info                   *soc_info;
@@ -68,390 +64,25 @@ struct cam_sfe_path_data {
 	cam_hw_mgr_event_cb_func                  event_cb;
 };
 
-static int start_stop_cnt;
-
-struct cam_sfe_top_debug_info {
-	uint32_t  shift;
-	char     *clc_name;
-};
-
-static const struct cam_sfe_top_debug_info sfe_dbg_list[][8] = {
-	{
-		{
-			.shift = 0,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 4,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 8,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 12,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 16,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 20,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 24,
-			.clc_name = "test_bus_reserved"
-		},
-		{
-			.shift = 28,
-			.clc_name = "test_bus_reserved"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "zsl_throttle"
-		},
-		{
-			.shift = 4,
-			.clc_name = "crc_zsl"
-		},
-		{
-			.shift = 8,
-			.clc_name = "comp_zsl"
-		},
-		{
-			.shift = 12,
-			.clc_name = "crc_prev"
-		},
-		{
-			.shift = 16,
-			.clc_name = "hdrc_ch2"
-		},
-		{
-			.shift = 20,
-			.clc_name = "hdrc_ch1"
-		},
-		{
-			.shift = 24,
-			.clc_name = "hdrc_ch0"
-		},
-		{
-			.shift = 28,
-			.clc_name = "stats_bhist_ch0"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "stats_bg_ch0"
-		},
-		{
-			.shift = 4,
-			.clc_name = "lsc_ch0"
-		},
-		{
-			.shift = 8,
-			.clc_name = "crc_ch0"
-		},
-		{
-			.shift = 12,
-			.clc_name = "ccif_2x2_to_2x1"
-		},
-		{
-			.shift = 16,
-			.clc_name = "decomp"
-		},
-		{
-			.shift = 20,
-			.clc_name = "msb_align_ch0"
-		},
-		{
-			.shift = 24,
-			.clc_name = "bpc_pdpc"
-		},
-		{
-			.shift = 28,
-			.clc_name = "ch0_gain"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "bhist_ch1"
-		},
-		{
-			.shift = 4,
-			.clc_name = "stats_bg_ch1"
-		},
-		{
-			.shift = 8,
-			.clc_name = "lsc_ch1"
-		},
-		{
-			.shift = 12,
-			.clc_name = "crc_ch1"
-		},
-		{
-			.shift = 16,
-			.clc_name = "msb_align_ch1"
-		},
-		{
-			.shift = 20,
-			.clc_name = "ch1_gain"
-		},
-		{
-			.shift = 24,
-			.clc_name = "bhist_ch2"
-		},
-		{
-			.shift = 28,
-			.clc_name = "stats_bg_ch2"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "lsc_ch2"
-		},
-		{
-			.shift = 4,
-			.clc_name = "crc_ch2"
-		},
-		{
-			.shift = 8,
-			.clc_name = "msb_align_ch2"
-		},
-		{
-			.shift = 12,
-			.clc_name = "ch2_gain"
-		},
-		{
-			.shift = 16,
-			.clc_name = "lcr_throttle"
-		},
-		{
-			.shift = 20,
-			.clc_name = "lcr"
-		},
-		{
-			.shift = 24,
-			.clc_name = "demux_fetch2"
-		},
-		{
-			.shift = 28,
-			.clc_name = "demux_fetch1"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "demux_fetch0"
-		},
-		{
-			.shift = 4,
-			.clc_name = "csid_ccif"
-		},
-		{
-			.shift = 8,
-			.clc_name = "RDI4"
-		},
-		{
-			.shift = 12,
-			.clc_name = "RDI3"
-		},
-		{
-			.shift = 16,
-			.clc_name = "RDI2"
-		},
-		{
-			.shift = 20,
-			.clc_name = "RDI1"
-		},
-		{
-			.shift = 24,
-			.clc_name = "RDI0"
-		},
-		{
-			.shift = 28,
-			.clc_name = "bhist2_bus_wr"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "bg2_bus_wr"
-		},
-		{
-			.shift = 4,
-			.clc_name = "bhist1_bus_wr"
-		},
-		{
-			.shift = 8,
-			.clc_name = "bg1_bus_wr"
-		},
-		{
-			.shift = 12,
-			.clc_name = "bhist0_bus_wr"
-		},
-		{
-			.shift = 16,
-			.clc_name = "bg0_bus_wr"
-		},
-		{
-			.shift = 20,
-			.clc_name = "lcr_bus_wr"
-		},
-		{
-			.shift = 24,
-			.clc_name = "zsl_bus_wr"
-		},
-		{
-			.shift = 28,
-			.clc_name = "sfe_op_throttle"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "line_smooth"
-		},
-		{
-			.shift = 4,
-			.clc_name = "pp"
-		},
-		{
-			.shift = 8,
-			.clc_name = "bus_conv_ch2"
-		},
-		{
-			.shift = 12,
-			.clc_name = "bus_conv_ch1"
-		},
-		{
-			.shift = 16,
-			.clc_name = "bus_conv_ch0"
-		},
-		{
-			.shift = 20,
-			.clc_name = "fe_ch2"
-		},
-		{
-			.shift = 24,
-			.clc_name = "fe_ch1"
-		},
-		{
-			.shift = 28,
-			.clc_name = "fe_ch0"
-		},
-	},
-	{
-		{
-			.shift = 0,
-			.clc_name = "rdi4"
-		},
-		{
-			.shift = 4,
-			.clc_name = "rdi3"
-		},
-		{
-			.shift = 8,
-			.clc_name = "rdi2"
-		},
-		{
-			.shift = 12,
-			.clc_name = "rdi1"
-		},
-		{
-			.shift = 16,
-			.clc_name = "rdi0"
-		},
-		{
-			.shift = 20,
-			.clc_name = "pixel"
-		},
-		{
-			.shift = 24,
-			.clc_name = "reserved"
-		},
-		{
-			.shift = 28,
-			.clc_name = "reserved"
-		},
-	},
-};
-
-static void cam_sfe_top_check_module_status(
-	uint32_t num_reg, uint32_t *reg_val,
-	const struct cam_sfe_top_debug_info status_list[][8])
+static const char *cam_sfe_top_res_id_to_string(
+	uint32_t res_id)
 {
-	bool found = false;
-	uint32_t i, j, val = 0;
-	size_t len = 0;
-	uint8_t log_buf[1024];
-
-	if (!status_list)
-		return;
-
-	for (i = 0; i < num_reg; i++) {
-		/* Check for ideal values */
-		if ((reg_val[i] == 0) || (reg_val[i] == 0x55555555))
-			continue;
-
-		for (j = 0; j < 8; j++) {
-			val = reg_val[i] >> status_list[i][j].shift;
-			val &= 0xF;
-			if (val == 0 || val == 5)
-				continue;
-
-			CAM_INFO_BUF(CAM_SFE, log_buf, 1024, &len, "%s [I:%u V:%u R:%u]",
-				status_list[i][j].clc_name,
-				((val >> 2) & 1), ((val >> 1) & 1), (val & 1));
-			found = true;
-		}
-		if (found)
-			CAM_INFO_RATE_LIMIT(CAM_SFE, "Check config for Debug%u - %s",
-				i, log_buf);
-		len = 0;
-		found = false;
-		memset(log_buf, 0, sizeof(uint8_t)*1024);
+	switch (res_id) {
+	case CAM_ISP_HW_SFE_IN_PIX:
+		return "PP";
+	case CAM_ISP_HW_SFE_IN_RDI0:
+		return "RDI0";
+	case CAM_ISP_HW_SFE_IN_RDI1:
+		return "RDI1";
+	case CAM_ISP_HW_SFE_IN_RDI2:
+		return "RDI2";
+	case CAM_ISP_HW_SFE_IN_RDI3:
+		return "RDI3";
+	case CAM_ISP_HW_SFE_IN_RDI4:
+		return "RDI4";
+	default:
+		return "";
 	}
-}
-
-static void cam_sfe_top_print_debug_reg_info(
-	struct cam_sfe_top_priv *top_priv)
-{
-	void __iomem                    *mem_base;
-	struct cam_sfe_top_common_data  *common_data;
-	struct cam_hw_soc_info          *soc_info;
-	uint32_t                        *reg_val = NULL;
-	uint32_t num_reg = CAM_SFE_TOP_DBG_REG_MAX;
-	int i = 0, j;
-
-	common_data = &top_priv->common_data;
-	soc_info = common_data->soc_info;
-	mem_base = soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base;
-	reg_val    = kcalloc(num_reg, sizeof(uint32_t), GFP_KERNEL);
-	if (!reg_val)
-		return;
-
-	while (i < num_reg) {
-		for (j = 0; j < 4 && i < num_reg; j++, i++) {
-			reg_val[i] = cam_io_r(mem_base +
-				common_data->common_reg->top_debug[i]);
-		}
-		CAM_INFO(CAM_SFE, "Debug%u: 0x%x Debug%u: 0x%x Debug%u: 0x%x Debug%u: 0x%x",
-			(i - 4), reg_val[i - 4], (i - 3), reg_val[i - 3],
-			(i - 2), reg_val[i - 2], (i - 1), reg_val[i - 1]);
-	}
-
-	cam_sfe_top_check_module_status(num_reg,
-		reg_val, sfe_dbg_list);
-
-	kfree(reg_val);
 }
 
 static struct cam_axi_vote *cam_sfe_top_delay_bw_reduction(
@@ -773,7 +404,7 @@ static int cam_sfe_top_set_hw_clk_rate(
 	CAM_DBG(CAM_PERF, "SFE [%u]: clk: %s idx: %d rate: %llu",
 		soc_info->index,
 		soc_info->clk_name[soc_info->src_clk_idx],
-		soc_info->src_clk_idx, max_clk_rate);
+		soc_info->src_clk_idx, top_priv->req_clk_rate);
 
 	rc = cam_soc_util_set_src_clk_rate(soc_info,
 		max_clk_rate);
@@ -913,6 +544,7 @@ static int cam_sfe_top_clock_update(
 			"SFE: %d not ready to set clocks yet :%d",
 			res->hw_intf->hw_idx,
 			hw_info->hw_state);
+		rc = -EAGAIN;
 	} else
 		rc = cam_sfe_top_set_hw_clk_rate(top_priv);
 
@@ -923,45 +555,10 @@ static int cam_sfe_set_top_debug(
 	struct cam_sfe_top_priv *top_priv,
 	void *cmd_args)
 {
-	struct cam_sfe_debug_cfg_params *debug_cfg;
+	uint32_t *sfe_debug;
 
-	debug_cfg = (struct cam_sfe_debug_cfg_params *)cmd_args;
-	if (!debug_cfg->cache_config) {
-		top_priv->sfe_debug_cfg = debug_cfg->u.dbg_cfg.sfe_debug_cfg;
-		top_priv->sensor_sel_diag_cfg = debug_cfg->u.dbg_cfg.sfe_sensor_sel;
-	}
-
-	return 0;
-}
-
-static int cam_sfe_top_handle_overflow(
-	struct cam_sfe_top_priv *top_priv, uint32_t cmd_type)
-{
-	struct cam_sfe_top_common_data      *common_data;
-	struct cam_hw_soc_info              *soc_info;
-	uint32_t                             status = 0;
-	uint32_t                             i = 0;
-
-	common_data = &top_priv->common_data;
-	soc_info = common_data->soc_info;
-
-	status  = cam_io_r(soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base +
-		    top_priv->common_data.common_reg->bus_overflow_status);
-
-	CAM_INFO_RATE_LIMIT(CAM_ISP,
-		"SFE%d src_clk_rate:%luHz overflow_status 0x%x",
-		soc_info->index, soc_info->applied_src_clk_rate,
-		status);
-
-	while (status) {
-		if (status & 0x1)
-			CAM_INFO_RATE_LIMIT(CAM_ISP, "SFE Overflow %s ",
-				top_priv->wr_client_desc[i].desc);
-		status = status >> 1;
-		i++;
-	}
-
-	cam_sfe_top_print_debug_reg_info(top_priv);
+	sfe_debug = (uint32_t *)cmd_args;
+	top_priv->sfe_debug_cfg = *sfe_debug;
 
 	return 0;
 }
@@ -1009,9 +606,6 @@ int cam_sfe_top_process_cmd(void *priv, uint32_t cmd_type,
 		break;
 	case CAM_ISP_HW_CMD_SET_SFE_DEBUG_CFG:
 		rc = cam_sfe_set_top_debug(top_priv, cmd_args);
-		break;
-	case CAM_ISP_HW_NOTIFY_OVERFLOW:
-		rc = cam_sfe_top_handle_overflow(top_priv, cmd_type);
 		break;
 	default:
 		CAM_ERR(CAM_SFE, "Invalid cmd type: %d", cmd_type);
@@ -1152,6 +746,40 @@ static int cam_sfe_top_put_evt_payload(
 	return 0;
 }
 
+static void cam_sfe_top_print_debug_reg_info(
+	struct cam_sfe_path_data           *path_data)
+{
+	CAM_INFO(CAM_SFE,
+		"Debug0: 0x%x Debug1: 0x%x Debug2: 0x%x Debug3: 0x%x",
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_0),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_1),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_2),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_3));
+	CAM_INFO(CAM_SFE,
+		"Debug4: 0x%x Debug5: 0x%x Debug6: 0x%x Debug7: 0x%x",
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_4),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_5),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_6),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_7));
+	CAM_INFO(CAM_SFE,
+		"Debug8: 0x%x Debug9: 0x%x Debug10: 0x%x Debug11: 0x%x",
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_8),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_9),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_10),
+		cam_io_r_mb(path_data->mem_base +
+			path_data->common_reg->top_debug_11));
+}
 
 static int cam_sfe_top_handle_err_irq_top_half(
 	uint32_t evt_id,
@@ -1174,7 +802,7 @@ static int cam_sfe_top_handle_err_irq_top_half(
 	irq_status = th_payload->evt_status_arr[0];
 
 	base = path_data->mem_base;
-	if (irq_status & path_data->common_reg_data->error_irq_mask) {
+	if (irq_status & path_data->path_reg_data->error_irq_mask) {
 		CAM_ERR(CAM_SFE,
 			"SFE Violation Detected irq_status: 0x%x",
 			irq_status);
@@ -1233,70 +861,10 @@ static int cam_sfe_top_handle_irq_top_half(uint32_t evt_id,
 	return rc;
 }
 
-void cam_sfe_top_sel_frame_counter(
-	uint32_t res_id, uint32_t *val,
-	bool read_counter,
-	struct cam_sfe_path_data *path_data)
-{
-	const uint32_t frame_cnt_shift = 0x4;
-	uint32_t frame_cnt0 = 0, frame_cnt1 = 0;
-	struct cam_sfe_top_common_reg_offset *common_reg = NULL;
-
-	if (read_counter) {
-		common_reg = path_data->common_reg;
-		frame_cnt0 = cam_io_r(path_data->mem_base +
-			common_reg->diag_sensor_frame_cnt_status0);
-		frame_cnt1 = cam_io_r(path_data->mem_base +
-			common_reg->diag_sensor_frame_cnt_status1);
-	}
-
-	switch (res_id) {
-	case CAM_ISP_HW_SFE_IN_PIX:
-		*val |= (1 << frame_cnt_shift);
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "IPP frame_cnt 0x%x",
-				frame_cnt0 & 0xFF);
-		break;
-	case CAM_ISP_HW_SFE_IN_RDI0:
-		*val |= (1 << (frame_cnt_shift + 1));
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "RDI0 frame_cnt 0x%x",
-				(frame_cnt0 >> 16) & 0xFF);
-		break;
-	case CAM_ISP_HW_SFE_IN_RDI1:
-		*val |= (1 << (frame_cnt_shift + 2));
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "RDI1 frame_cnt 0x%x",
-				(frame_cnt0 >> 24) & 0xFF);
-		break;
-	case CAM_ISP_HW_SFE_IN_RDI2:
-		*val |= (1 << (frame_cnt_shift + 3));
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "RDI2 frame_cnt 0x%x",
-				frame_cnt1 & 0xFF);
-		break;
-	case CAM_ISP_HW_SFE_IN_RDI3:
-		*val |= (1 << (frame_cnt_shift + 4));
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "RDI3 frame_cnt 0x%x",
-				(frame_cnt1 >> 16) & 0xFF);
-		break;
-	case CAM_ISP_HW_SFE_IN_RDI4:
-		*val |= (1 << (frame_cnt_shift + 5));
-		if (read_counter)
-			CAM_INFO(CAM_SFE, "RDI4 frame_cnt 0x%x",
-				(frame_cnt1 >> 24) & 0xFF);
-		break;
-	default:
-		break;
-	}
-}
-
 static int cam_sfe_top_handle_irq_bottom_half(
 	void *handler_priv, void *evt_payload_priv)
 {
 	int i;
-	uint32_t val0, val1, frame_cnt, offset0, offset1, viol_sts;
 	uint32_t irq_status[CAM_SFE_IRQ_REGISTERS_MAX] = {0};
 	enum cam_sfe_hw_irq_status          ret = CAM_SFE_IRQ_STATUS_MAX;
 	struct cam_isp_hw_event_info        evt_info;
@@ -1314,7 +882,7 @@ static int cam_sfe_top_handle_irq_bottom_half(
 	evt_info.reg_val = 0;
 
 	if (irq_status[0] &
-		path_data->common_reg_data->error_irq_mask) {
+		path_data->path_reg_data->error_irq_mask) {
 		if (irq_status[0] & 0x4000)
 			CAM_ERR(CAM_SFE, "PP VIOLATION");
 
@@ -1324,17 +892,11 @@ static int cam_sfe_top_handle_irq_bottom_half(
 		if (irq_status[0] & 0x10000)
 			CAM_ERR(CAM_SFE, "LINE SMOOTH VIOLATION");
 
-		viol_sts = payload->violation_status;
 		CAM_INFO(CAM_SFE, "Violation status 0x%x",
-			viol_sts);
-		if (top_priv->module_desc)
-			CAM_ERR(CAM_ISP, "SFE:%u Violating Module [ID: %d name: %s]",
-				evt_info.hw_idx,
-				top_priv->module_desc[viol_sts].id,
-				top_priv->module_desc[viol_sts].desc);
+			payload->violation_status);
 
 		evt_info.err_type = CAM_SFE_IRQ_STATUS_VIOLATION;
-		cam_sfe_top_print_debug_reg_info(top_priv);
+		cam_sfe_top_print_debug_reg_info(path_data);
 		if (path_data->event_cb)
 			path_data->event_cb(NULL,
 				CAM_ISP_HW_EVENT_ERROR, (void *)&evt_info);
@@ -1342,42 +904,31 @@ static int cam_sfe_top_handle_irq_bottom_half(
 		ret = CAM_SFE_IRQ_STATUS_VIOLATION;
 	}
 
+	/* To Do Debugfs entry to control the enablement */
 	if (irq_status[0] & path_data->path_reg_data->subscribe_irq_mask) {
 		if (irq_status[0] & path_data->path_reg_data->sof_irq_mask) {
-			CAM_DBG(CAM_SFE, "SFE:%d Received %s SOF",
+			CAM_INFO_RATE_LIMIT(CAM_SFE, "SFE:%d Received %s SOF",
 				evt_info.hw_idx,
-				res->res_name);
-			offset0 = path_data->common_reg->diag_sensor_status_0;
-			offset1 = path_data->common_reg->diag_sensor_status_1;
-			/* check for any debug info at SOF */
-			if (top_priv->sfe_debug_cfg &
-				SFE_DEBUG_ENABLE_SENSOR_DIAG_INFO) {
-				val0 =  cam_io_r(path_data->mem_base +
-					offset0);
-				val1 = cam_io_r(path_data->mem_base +
-					offset1);
-				CAM_INFO(CAM_SFE,
-					"SFE:%d HBI: 0x%x VBI: 0x%x NEQ_HBI: %s HBI_MIN_ERR: %s",
-					evt_info.hw_idx, (val0 & 0x3FFF), val1,
-					(val0 & (0x4000) ? "TRUE" : "FALSE"),
-					(val0 & (0x8000) ? "TRUE" : "FALSE"));
-			}
-
-			if (top_priv->sfe_debug_cfg &
-				SFE_DEBUG_ENABLE_FRAME_COUNTER)
-				cam_sfe_top_sel_frame_counter(
-					res->res_id, &frame_cnt,
-					true, path_data);
-			}
+				cam_sfe_top_res_id_to_string(res->res_id));
+		}
 
 		if (irq_status[0] &
 			path_data->path_reg_data->eof_irq_mask) {
-			CAM_DBG(CAM_SFE, "SFE:%d Received %s EOF",
+			CAM_INFO_RATE_LIMIT(CAM_SFE, "SFE:%d Received %s EOF",
 				evt_info.hw_idx,
-				res->res_name);
+				cam_sfe_top_res_id_to_string(res->res_id));
 		}
 		ret = CAM_SFE_IRQ_STATUS_SUCCESS;
 	}
+
+	/* To DO frame counter under debugfs */
+	CAM_DBG(CAM_SFE,
+		"SFE:%d SFE_DIAG_SENSOR_STATUS0: 0x%x SFE_DIAG_SENSOR_STATUS1: 0x%x",
+		evt_info.hw_idx,
+		cam_io_r(path_data->mem_base +
+			path_data->common_reg->diag_sensor_status_0),
+		cam_io_r(path_data->mem_base +
+			path_data->common_reg->diag_sensor_status_1));
 
 	cam_sfe_top_put_evt_payload(top_priv, &payload);
 
@@ -1388,14 +939,10 @@ int cam_sfe_top_start(
 	void *priv, void *start_args, uint32_t arg_size)
 {
 	int                                   rc = -EINVAL;
-	uint32_t                              val = 0, diag_cfg = 0;
-	bool                                  debug_cfg_enabled = false;
 	struct cam_sfe_top_priv              *top_priv;
 	struct cam_isp_resource_node         *sfe_res;
 	struct cam_hw_info                   *hw_info = NULL;
 	struct cam_sfe_path_data             *path_data;
-	struct cam_hw_soc_info               *soc_info = NULL;
-	struct cam_sfe_soc_private           *soc_private = NULL;
 	uint32_t   error_mask[CAM_SFE_IRQ_REGISTERS_MAX];
 	uint32_t   sof_eof_mask[CAM_SFE_IRQ_REGISTERS_MAX];
 
@@ -1406,8 +953,6 @@ int cam_sfe_top_start(
 
 	top_priv = (struct cam_sfe_top_priv *)priv;
 	sfe_res = (struct cam_isp_resource_node *) start_args;
-	soc_info = top_priv->common_data.soc_info;
-	soc_private = soc_info->soc_private;
 
 	hw_info = (struct cam_hw_info  *)sfe_res->hw_intf->hw_priv;
 	if (!hw_info) {
@@ -1427,14 +972,6 @@ int cam_sfe_top_start(
 	if (rc)
 		return rc;
 
-	rc = cam_sfe_top_set_axi_bw_vote(soc_private,
-		top_priv, true);
-	if (rc) {
-		CAM_ERR(CAM_SFE,
-			"set_axi_bw_vote failed, rc=%d", rc);
-		return rc;
-	}
-
 	/* core cfg updated via CDM */
 	CAM_DBG(CAM_SFE, "SFE HW [%u] core_cfg: 0x%x",
 		hw_info->soc_info.index,
@@ -1442,39 +979,16 @@ int cam_sfe_top_start(
 			path_data->common_reg->core_cfg));
 
 	/* Enable debug cfg registers */
-	cam_io_w(path_data->common_reg_data->top_debug_cfg_en,
+	cam_io_w(path_data->path_reg_data->top_debug_cfg_en,
 		path_data->mem_base +
 		path_data->common_reg->top_debug_cfg);
 
 	/* Enable sensor diag info */
-	if (top_priv->sfe_debug_cfg &
-		SFE_DEBUG_ENABLE_SENSOR_DIAG_INFO) {
-		if ((top_priv->sensor_sel_diag_cfg) &&
-			(top_priv->sensor_sel_diag_cfg <
-			CAM_SFE_TOP_IN_PORT_MAX))
-			val |= top_priv->sensor_sel_diag_cfg <<
-				path_data->common_reg_data->sensor_sel_shift;
-		debug_cfg_enabled = true;
-	}
+	/* TO DO - debug fs to enable*/
+	cam_io_w(path_data->path_reg_data->enable_diagnostic_hw,
+		path_data->mem_base + path_data->common_reg->diag_config);
 
-	if (top_priv->sfe_debug_cfg & SFE_DEBUG_ENABLE_FRAME_COUNTER) {
-		cam_sfe_top_sel_frame_counter(sfe_res->res_id, &val,
-			false, path_data);
-		debug_cfg_enabled = true;
-	}
-
-	if (debug_cfg_enabled) {
-		diag_cfg = cam_io_r(path_data->mem_base +
-			path_data->common_reg->diag_config);
-		diag_cfg |= val;
-		diag_cfg |= path_data->common_reg_data->enable_diagnostic_hw;
-		CAM_DBG(CAM_SFE, "Diag config 0x%x", diag_cfg);
-		cam_io_w(diag_cfg,
-			path_data->mem_base +
-			path_data->common_reg->diag_config);
-	}
-
-	error_mask[0] = path_data->common_reg_data->error_irq_mask;
+	error_mask[0] = path_data->path_reg_data->error_irq_mask;
 	/* Enable error IRQ by default */
 	if (!path_data->error_irq_handle) {
 		path_data->error_irq_handle = cam_irq_controller_subscribe_irq(
@@ -1494,36 +1008,27 @@ int cam_sfe_top_start(
 		}
 	}
 
-	/* Remove after driver stabilizes */
-	top_priv->sfe_debug_cfg |= SFE_DEBUG_ENABLE_SOF_EOF_IRQ;
+	/* TO DO define the debugfs to enable/disable sof/eof irq */
+	if (!path_data->sof_eof_handle) {
+		sof_eof_mask[0] = path_data->path_reg_data->subscribe_irq_mask;
+		path_data->sof_eof_handle = cam_irq_controller_subscribe_irq(
+			top_priv->common_data.sfe_irq_controller,
+			CAM_IRQ_PRIORITY_1,
+			sof_eof_mask,
+			sfe_res,
+			cam_sfe_top_handle_irq_top_half,
+			cam_sfe_top_handle_irq_bottom_half,
+			sfe_res->tasklet_info,
+			&tasklet_bh_api);
 
-	if ((top_priv->sfe_debug_cfg & SFE_DEBUG_ENABLE_SOF_EOF_IRQ) ||
-		(debug_cfg_enabled)) {
-		if (!path_data->sof_eof_handle) {
-			sof_eof_mask[0] =
-				path_data->path_reg_data->subscribe_irq_mask;
-			path_data->sof_eof_handle =
-				cam_irq_controller_subscribe_irq(
-				top_priv->common_data.sfe_irq_controller,
-				CAM_IRQ_PRIORITY_1,
-				sof_eof_mask,
-				sfe_res,
-				cam_sfe_top_handle_irq_top_half,
-				cam_sfe_top_handle_irq_bottom_half,
-				sfe_res->tasklet_info,
-				&tasklet_bh_api);
-
-			if (path_data->sof_eof_handle < 1) {
-				CAM_ERR(CAM_SFE,
-					"Failed to subscribe SOF/EOF IRQ");
-				path_data->sof_eof_handle = 0;
-				return -EFAULT;
-			}
+		if (path_data->sof_eof_handle < 1) {
+			CAM_ERR(CAM_SFE, "Failed to subscribe SOF/EOF IRQ");
+			path_data->sof_eof_handle = 0;
+			return -EFAULT;
 		}
 	}
 
 	sfe_res->res_state = CAM_ISP_RESOURCE_STATE_STREAMING;
-	start_stop_cnt++;
 	return 0;
 }
 
@@ -1531,8 +1036,6 @@ int cam_sfe_top_stop(
 	void *priv, void *stop_args, uint32_t arg_size)
 {
 	int i;
-	bool debug_cfg_disable = false;
-	uint32_t val = 0, diag_cfg = 0;
 	struct cam_sfe_top_priv       *top_priv;
 	struct cam_isp_resource_node  *sfe_res;
 	struct cam_sfe_path_data      *path_data;
@@ -1567,41 +1070,12 @@ int cam_sfe_top_stop(
 		cam_irq_controller_unsubscribe_irq(
 			top_priv->common_data.sfe_irq_controller,
 			path_data->error_irq_handle);
-		path_data->error_irq_handle = 0;
 	}
 
 	if (path_data->sof_eof_handle > 0) {
 		cam_irq_controller_unsubscribe_irq(
 			top_priv->common_data.sfe_irq_controller,
 			path_data->sof_eof_handle);
-		path_data->sof_eof_handle = 0;
-	}
-
-	if (top_priv->sfe_debug_cfg & SFE_DEBUG_ENABLE_FRAME_COUNTER) {
-		cam_sfe_top_sel_frame_counter(sfe_res->res_id, &val,
-			false, path_data);
-		debug_cfg_disable = true;
-	}
-
-	if (start_stop_cnt)
-		start_stop_cnt--;
-
-	if (!start_stop_cnt &&
-		((top_priv->sfe_debug_cfg &
-		SFE_DEBUG_ENABLE_FRAME_COUNTER) ||
-		(top_priv->sfe_debug_cfg &
-		SFE_DEBUG_ENABLE_SENSOR_DIAG_INFO))) {
-		val |= path_data->common_reg_data->enable_diagnostic_hw;
-		debug_cfg_disable = true;
-	}
-
-	if (debug_cfg_disable) {
-		diag_cfg = cam_io_r(path_data->mem_base +
-			path_data->common_reg->diag_config);
-		diag_cfg &= ~val;
-		cam_io_w(diag_cfg,
-			path_data->mem_base +
-			path_data->common_reg->diag_config);
 	}
 
 	return 0;
@@ -1685,14 +1159,10 @@ int cam_sfe_top_init(
 			path_data->path_reg_data =
 				sfe_top_hw_info->pix_reg_data;
 			path_data->common_reg = sfe_top_hw_info->common_reg;
-			path_data->common_reg_data =
-				sfe_top_hw_info->common_reg_data;
 			path_data->modules_reg =
 				sfe_top_hw_info->modules_hw_info;
 			path_data->hw_intf = hw_intf;
 			path_data->soc_info = soc_info;
-			scnprintf(top_priv->in_rsrc[i].res_name,
-				CAM_ISP_RES_NAME_LEN, "PIX");
 		} else if (sfe_top_hw_info->input_type[i] ==
 			CAM_SFE_RDI_VER_1_0) {
 			top_priv->in_rsrc[i].res_id =
@@ -1708,17 +1178,12 @@ int cam_sfe_top_init(
 				goto deinit_resources;
 			}
 
-			scnprintf(top_priv->in_rsrc[i].res_name,
-				CAM_ISP_RES_NAME_LEN, "RDI%d", j);
-
 			top_priv->in_rsrc[i].res_priv = path_data;
 
 			path_data->mem_base =
 				soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base;
 			path_data->hw_intf = hw_intf;
 			path_data->common_reg = sfe_top_hw_info->common_reg;
-			path_data->common_reg_data =
-				sfe_top_hw_info->common_reg_data;
 			path_data->modules_reg =
 				sfe_top_hw_info->modules_hw_info;
 			path_data->soc_info = soc_info;
@@ -1734,9 +1199,6 @@ int cam_sfe_top_init(
 	top_priv->common_data.hw_intf = hw_intf;
 	top_priv->common_data.common_reg =
 		sfe_top_hw_info->common_reg;
-	top_priv->module_desc = sfe_top_hw_info->module_desc;
-	top_priv->wr_client_desc = sfe_top_hw_info->wr_client_desc;
-	top_priv->sfe_debug_cfg = 0;
 
 	sfe_top->hw_ops.process_cmd = cam_sfe_top_process_cmd;
 	sfe_top->hw_ops.start = cam_sfe_top_start;

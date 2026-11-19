@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2014-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/module.h>
@@ -27,7 +27,6 @@
 #include "camera_main.h"
 #include "cam_trace.h"
 #include "cam_common_util.h"
-#include "cam_compat.h"
 
 #define SHARED_MEM_POOL_GRANULARITY 16
 
@@ -100,7 +99,7 @@ struct scratch_mapping {
 	dma_addr_t base;
 };
 
-struct region_buf_info {
+struct secheap_buf_info {
 	struct dma_buf *buf;
 	struct dma_buf_attachment *attach;
 	struct sg_table *table;
@@ -129,12 +128,10 @@ struct cam_context_bank_info {
 	uint8_t shared_support;
 	uint8_t io_support;
 	uint8_t secheap_support;
-	uint8_t fwuncached_region_support;
 	uint8_t qdss_support;
 	dma_addr_t qdss_phy_addr;
 	bool is_fw_allocated;
 	bool is_secheap_allocated;
-	bool is_fwuncached_buf_allocated;
 	bool is_qdss_allocated;
 
 	struct scratch_mapping scratch_map;
@@ -145,10 +142,8 @@ struct cam_context_bank_info {
 	struct cam_smmu_region_info shared_info;
 	struct cam_smmu_region_info io_info;
 	struct cam_smmu_region_info secheap_info;
-	struct cam_smmu_region_info fwuncached_region;
 	struct cam_smmu_region_info qdss_info;
-	struct region_buf_info secheap_buf;
-	struct region_buf_info fwuncached_reg_buf;
+	struct secheap_buf_info secheap_buf;
 
 	struct list_head smmu_buf_list;
 	struct list_head smmu_buf_kernel_list;
@@ -188,7 +183,6 @@ struct cam_iommu_cb_set {
 	bool cb_dump_enable;
 	bool map_profile_enable;
 	bool force_cache_allocs;
-	bool need_shared_buffer_padding;
 };
 
 static const struct of_device_id msm_cam_smmu_dt_match[] = {
@@ -371,11 +365,6 @@ static void cam_smmu_dump_monitor_array(
 	}
 }
 
-bool cam_smmu_need_shared_buffer_padding(void)
-{
-	return iommu_cb_set.need_shared_buffer_padding;
-}
-
 int cam_smmu_need_force_alloc_cached(bool *force_alloc_cached)
 {
 	int idx;
@@ -487,7 +476,8 @@ static void cam_smmu_page_fault_work(struct work_struct *work)
 	int idx;
 	struct cam_smmu_work_payload *payload;
 	uint32_t buf_info;
-	struct cam_smmu_pf_info pf_info;
+	struct iommu_fault_ids fault_ids = {0, 0, 0};
+	struct cam_smmu_pf_info  pf_info;
 
 	mutex_lock(&iommu_cb_set.payload_list_lock);
 	if (list_empty(&iommu_cb_set.payload_list)) {
@@ -502,7 +492,13 @@ static void cam_smmu_page_fault_work(struct work_struct *work)
 	list_del(&payload->list);
 	mutex_unlock(&iommu_cb_set.payload_list_lock);
 
-	cam_check_iommu_faults(payload->domain, &pf_info);
+
+	if ((iommu_get_fault_ids(payload->domain, &fault_ids)))
+		CAM_ERR(CAM_SMMU,
+			"Error: Can not get smmu fault ids");
+
+	CAM_ERR(CAM_SMMU, "smmu fault ids bid:%d pid:%d mid:%d",
+		fault_ids.bid, fault_ids.pid, fault_ids.mid);
 
 	/* Dereference the payload to call the handler */
 	idx = payload->idx;
@@ -515,6 +511,9 @@ static void cam_smmu_page_fault_work(struct work_struct *work)
 	pf_info.iova  = payload->iova;
 	pf_info.flags = payload->flags;
 	pf_info.buf_info = buf_info;
+	pf_info.bid = fault_ids.bid;
+	pf_info.pid = fault_ids.pid;
+	pf_info.mid = fault_ids.mid;
 
 	for (j = 0; j < CAM_SMMU_CB_MAX; j++) {
 		if ((iommu_cb_set.cb_info[idx].handler[j])) {
@@ -806,10 +805,11 @@ static int cam_smmu_iommu_fault_handler(struct iommu_domain *domain,
 	struct cam_smmu_work_payload *payload;
 
 	if (!token) {
-		CAM_ERR(CAM_SMMU,
-			"token is NULL, domain = %pK, device = %pK,iova = %lX, flags = %d",
-			domain, dev, iova, flags);
-		return 0;
+		CAM_ERR(CAM_SMMU, "Error: token is NULL");
+		CAM_ERR(CAM_SMMU, "Error: domain = %pK, device = %pK",
+			domain, dev);
+		CAM_ERR(CAM_SMMU, "iova = %lX, flags = %d", iova, flags);
+		return -EINVAL;
 	}
 
 	cb_name = (char *)token;
@@ -821,21 +821,21 @@ static int cam_smmu_iommu_fault_handler(struct iommu_domain *domain,
 
 	if (idx < 0 || idx >= iommu_cb_set.cb_num) {
 		CAM_ERR(CAM_SMMU,
-			"index is invalid, index = %d, token = %s, cb_num = %s",
-			idx, cb_name, iommu_cb_set.cb_num);
-		return 0;
+			"Error: index is not valid, index = %d, token = %s",
+			idx, cb_name);
+		return -EINVAL;
 	}
 
 	if (++iommu_cb_set.cb_info[idx].pf_count > g_num_pf_handled) {
 		CAM_INFO_RATE_LIMIT(CAM_SMMU, "PF already handled %d %d %d",
 			g_num_pf_handled, idx,
 			iommu_cb_set.cb_info[idx].pf_count);
-		return 0;
+		return -EINVAL;
 	}
 
 	payload = kzalloc(sizeof(struct cam_smmu_work_payload), GFP_ATOMIC);
 	if (!payload)
-		return 0;
+		return -EINVAL;
 
 	payload->domain = domain;
 	payload->dev = dev;
@@ -850,7 +850,7 @@ static int cam_smmu_iommu_fault_handler(struct iommu_domain *domain,
 
 	cam_smmu_page_fault_work(&iommu_cb_set.smmu_work);
 
-	return -ENOSYS;
+	return -EINVAL;
 }
 
 void cam_smmu_reset_cb_page_fault_cnt(void)
@@ -1827,15 +1827,6 @@ int cam_smmu_get_region_info(int32_t smmu_hdl,
 		region_info->iova_start = cb->secheap_info.iova_start;
 		region_info->iova_len = cb->secheap_info.iova_len;
 		break;
-	case CAM_SMMU_REGION_FWUNCACHED:
-		if (!cb->fwuncached_region_support) {
-			CAM_WARN(CAM_SMMU, "FW uncached region not supported");
-			mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
-			return -ENODEV;
-		}
-		region_info->iova_start = cb->fwuncached_region.iova_start;
-		region_info->iova_len = cb->fwuncached_region.iova_len;
-		break;
 	default:
 		CAM_ERR(CAM_SMMU, "Invalid region id: %d for smmu hdl: %X",
 			smmu_hdl, region_id);
@@ -1848,18 +1839,15 @@ int cam_smmu_get_region_info(int32_t smmu_hdl,
 }
 EXPORT_SYMBOL(cam_smmu_get_region_info);
 
-int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
-	int32_t smmu_hdl,
+int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 	struct dma_buf *buf,
 	dma_addr_t *iova,
 	size_t *request_len)
 {
-	struct cam_context_bank_info *cb_info;
-	struct region_buf_info *buf_info = NULL;
-	struct cam_smmu_region_info *region_info = NULL;
-	bool *is_buf_allocated;
-	bool region_supported;
+	struct secheap_buf_info *secheap_buf = NULL;
 	size_t size = 0;
+	uint32_t sec_heap_iova = 0;
+	size_t sec_heap_iova_len = 0;
 	int idx;
 	int rc = 0;
 	int prot = 0;
@@ -1872,46 +1860,17 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 		return -EINVAL;
 	}
 
-	cb_info = &iommu_cb_set.cb_info[idx];
-
-	if (region == CAM_SMMU_REGION_SECHEAP) {
-		region_supported = cb_info->secheap_support;
-	} else if (region == CAM_SMMU_REGION_FWUNCACHED) {
-		region_supported = cb_info->fwuncached_region_support;
-	} else {
-		CAM_ERR(CAM_SMMU, "Region not supported for reserving %d",
-			region);
+	if (!iommu_cb_set.cb_info[idx].secheap_support) {
+		CAM_ERR(CAM_SMMU, "Secondary heap not supported");
 		return -EINVAL;
 	}
 
-	if (!region_supported) {
-		CAM_ERR(CAM_SMMU, "Reserve for region %d not supported",
-			region);
-		return -EINVAL;
-	}
+	mutex_lock(&iommu_cb_set.cb_info[idx].lock);
 
-	mutex_lock(&cb_info->lock);
-
-	if (region == CAM_SMMU_REGION_SECHEAP) {
-		is_buf_allocated = &cb_info->is_secheap_allocated;
-		buf_info = &cb_info->secheap_buf;
-		region_info = &cb_info->secheap_info;
-	} else if (region == CAM_SMMU_REGION_FWUNCACHED) {
-		is_buf_allocated = &cb_info->is_fwuncached_buf_allocated;
-		buf_info = &cb_info->fwuncached_reg_buf;
-		region_info = &cb_info->fwuncached_region;
-	} else {
-		CAM_ERR(CAM_SMMU, "Region not supported for reserving %d",
-			region);
-		mutex_unlock(&cb_info->lock);
-		return -EINVAL;
-	}
-
-	if (*is_buf_allocated) {
-		CAM_ERR(CAM_SMMU, "Trying to allocate heap twice for region %d",
-			region);
+	if (iommu_cb_set.cb_info[idx].is_secheap_allocated) {
+		CAM_ERR(CAM_SMMU, "Trying to allocate secheap twice");
 		rc = -ENOMEM;
-		mutex_unlock(&cb_info->lock);
+		mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
 		return rc;
 	}
 
@@ -1922,71 +1881,70 @@ int cam_smmu_reserve_buf_region(enum cam_smmu_region_id region,
 		goto err_out;
 	}
 
-	buf_info->buf = buf;
-	buf_info->attach = dma_buf_attach(buf_info->buf,
-		cb_info->dev);
-	if (IS_ERR_OR_NULL(buf_info->attach)) {
-		rc = PTR_ERR(buf_info->attach);
+	secheap_buf = &iommu_cb_set.cb_info[idx].secheap_buf;
+	secheap_buf->buf = buf;
+	secheap_buf->attach = dma_buf_attach(secheap_buf->buf,
+		iommu_cb_set.cb_info[idx].dev);
+	if (IS_ERR_OR_NULL(secheap_buf->attach)) {
+		rc = PTR_ERR(secheap_buf->attach);
 		CAM_ERR(CAM_SMMU, "Error: dma buf attach failed");
 		goto err_put;
 	}
 
-	buf_info->table = dma_buf_map_attachment(buf_info->attach,
+	secheap_buf->table = dma_buf_map_attachment(secheap_buf->attach,
 		DMA_BIDIRECTIONAL);
-	if (IS_ERR_OR_NULL(buf_info->table)) {
-		rc = PTR_ERR(buf_info->table);
+	if (IS_ERR_OR_NULL(secheap_buf->table)) {
+		rc = PTR_ERR(secheap_buf->table);
 		CAM_ERR(CAM_SMMU, "Error: dma buf map attachment failed");
 		goto err_detach;
 	}
+
+	sec_heap_iova = iommu_cb_set.cb_info[idx].secheap_info.iova_start;
+	sec_heap_iova_len = iommu_cb_set.cb_info[idx].secheap_info.iova_len;
 
 	prot = IOMMU_READ | IOMMU_WRITE;
 	if (iommu_cb_set.force_cache_allocs)
 		prot |= IOMMU_CACHE;
 
-	size = iommu_map_sg(cb_info->domain,
-		region_info->iova_start,
-		buf_info->table->sgl,
-		buf_info->table->orig_nents,
+	size = iommu_map_sg(iommu_cb_set.cb_info[idx].domain,
+		sec_heap_iova,
+		secheap_buf->table->sgl,
+		secheap_buf->table->nents,
 		prot);
-	if (size != region_info->iova_len) {
-		CAM_ERR(CAM_SMMU,
-			"IOMMU mapping failed size=%zu, iova_len=%zu",
-			size, region_info->iova_len);
+	if (size != sec_heap_iova_len) {
+		CAM_ERR(CAM_SMMU, "IOMMU mapping failed");
 		goto err_unmap_sg;
 	}
 
-	*is_buf_allocated = true;
-	*iova = (uint32_t)region_info->iova_start;
-	*request_len = region_info->iova_len;
-	mutex_unlock(&cb_info->lock);
+	iommu_cb_set.cb_info[idx].is_secheap_allocated = true;
+	*iova = (uint32_t)sec_heap_iova;
+	*request_len = sec_heap_iova_len;
+	mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
 
 	return rc;
 
 err_unmap_sg:
-	dma_buf_unmap_attachment(buf_info->attach,
-		buf_info->table,
+	dma_buf_unmap_attachment(secheap_buf->attach,
+		secheap_buf->table,
 		DMA_BIDIRECTIONAL);
 err_detach:
-	dma_buf_detach(buf_info->buf,
-		buf_info->attach);
+	dma_buf_detach(secheap_buf->buf,
+		secheap_buf->attach);
 err_put:
-	dma_buf_put(buf_info->buf);
+	dma_buf_put(secheap_buf->buf);
 err_out:
-	mutex_unlock(&cb_info->lock);
+	mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
 	return rc;
 }
-EXPORT_SYMBOL(cam_smmu_reserve_buf_region);
+EXPORT_SYMBOL(cam_smmu_reserve_sec_heap);
 
-int cam_smmu_release_buf_region(enum cam_smmu_region_id region,
-	int32_t smmu_hdl)
+int cam_smmu_release_sec_heap(int32_t smmu_hdl)
 {
 	int idx;
 	size_t size = 0;
-	struct region_buf_info *buf_info = NULL;
-	struct cam_context_bank_info *cb_info;
-	bool *is_buf_allocated;
-	bool region_supported;
-	struct cam_smmu_region_info *region_info = NULL;
+	uint32_t sec_heap_iova = 0;
+	size_t sec_heap_iova_len = 0;
+	struct secheap_buf_info *secheap_buf = NULL;
 
 	idx = GET_SMMU_TABLE_IDX(smmu_hdl);
 	if (idx < 0 || idx >= iommu_cb_set.cb_num) {
@@ -1996,64 +1954,41 @@ int cam_smmu_release_buf_region(enum cam_smmu_region_id region,
 		return -EINVAL;
 	}
 
-	cb_info = &iommu_cb_set.cb_info[idx];
-
-	if (region == CAM_SMMU_REGION_SECHEAP) {
-		region_supported = cb_info->secheap_support;
-	} else if (region == CAM_SMMU_REGION_FWUNCACHED) {
-		region_supported = cb_info->fwuncached_region_support;
-	} else {
-		CAM_ERR(CAM_SMMU, "Region not supported for reserving %d",
-			region);
-		return -EINVAL;
-	}
-
-	if (!region_supported) {
+	if (!iommu_cb_set.cb_info[idx].secheap_support) {
 		CAM_ERR(CAM_SMMU, "Secondary heap not supported");
 		return -EINVAL;
 	}
-	mutex_lock(&cb_info->lock);
+	mutex_lock(&iommu_cb_set.cb_info[idx].lock);
 
-	if (region == CAM_SMMU_REGION_SECHEAP) {
-		is_buf_allocated = &cb_info->is_secheap_allocated;
-		buf_info = &cb_info->secheap_buf;
-		region_info = &cb_info->secheap_info;
-	} else if (region == CAM_SMMU_REGION_FWUNCACHED) {
-		is_buf_allocated = &cb_info->is_fwuncached_buf_allocated;
-		buf_info = &cb_info->fwuncached_reg_buf;
-		region_info = &cb_info->fwuncached_region;
-	} else {
-		CAM_ERR(CAM_SMMU, "Region not supported for reserving %d",
-			region);
-		mutex_unlock(&cb_info->lock);
-		return -EINVAL;
-	}
-
-	if (!(*is_buf_allocated)) {
+	if (!iommu_cb_set.cb_info[idx].is_secheap_allocated) {
 		CAM_ERR(CAM_SMMU, "Trying to release secheap twice");
-		mutex_unlock(&cb_info->lock);
+		mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
 		return -ENOMEM;
 	}
 
-	size = iommu_unmap(cb_info->domain,
-		region_info->iova_start,
-		region_info->iova_len);
-	if (size != region_info->iova_len) {
+	secheap_buf = &iommu_cb_set.cb_info[idx].secheap_buf;
+	sec_heap_iova = iommu_cb_set.cb_info[idx].secheap_info.iova_start;
+	sec_heap_iova_len = iommu_cb_set.cb_info[idx].secheap_info.iova_len;
+
+	size = iommu_unmap(iommu_cb_set.cb_info[idx].domain,
+		sec_heap_iova,
+		sec_heap_iova_len);
+	if (size != sec_heap_iova_len) {
 		CAM_ERR(CAM_SMMU, "Failed: Unmapped = %zu, requested = %zu",
 			size,
-			region_info->iova_len);
+			sec_heap_iova_len);
 	}
 
-	dma_buf_unmap_attachment(buf_info->attach,
-		buf_info->table, DMA_BIDIRECTIONAL);
-	dma_buf_detach(buf_info->buf, buf_info->attach);
-	dma_buf_put(buf_info->buf);
-	*is_buf_allocated = false;
-	mutex_unlock(&cb_info->lock);
+	dma_buf_unmap_attachment(secheap_buf->attach,
+		secheap_buf->table, DMA_BIDIRECTIONAL);
+	dma_buf_detach(secheap_buf->buf, secheap_buf->attach);
+	dma_buf_put(secheap_buf->buf);
+	iommu_cb_set.cb_info[idx].is_secheap_allocated = false;
+	mutex_unlock(&iommu_cb_set.cb_info[idx].lock);
 
 	return 0;
 }
-EXPORT_SYMBOL(cam_smmu_release_buf_region);
+EXPORT_SYMBOL(cam_smmu_release_sec_heap);
 
 static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	int idx, enum dma_data_direction dma_dir, dma_addr_t *paddr_ptr,
@@ -2123,7 +2058,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		if (iommu_cb_set.force_cache_allocs)
 			prot |= IOMMU_CACHE;
 
-		size = iommu_map_sg(domain, iova, table->sgl, table->orig_nents,
+		size = iommu_map_sg(domain, iova, table->sgl, table->nents,
 				prot);
 
 		if (size < 0) {
@@ -2165,9 +2100,8 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 	}
 
 	CAM_DBG(CAM_SMMU,
-		"iova=%pK, region_id=%d, paddr=0x%x, len=%d, dma_map_attrs=%d",
-		iova, region_id, (uint64_t)*paddr_ptr, *len_ptr,
-		attach->dma_map_attrs);
+		"iova=%pK, region_id=%d, paddr=%pK, len=%d, dma_map_attrs=%d",
+		iova, region_id, *paddr_ptr, *len_ptr, attach->dma_map_attrs);
 
 	if (iommu_cb_set.map_profile_enable) {
 		CAM_GET_TIMESTAMP(ts2);
@@ -2214,8 +2148,7 @@ static int cam_smmu_map_buffer_validate(struct dma_buf *buf,
 		rc = -ENOSPC;
 		goto err_alloc;
 	}
-
-	CAM_DBG(CAM_SMMU, "idx=%d, dma_buf=%pK, dev=%pK, paddr=0x%x, len=%u",
+	CAM_DBG(CAM_SMMU, "idx=%d, dma_buf=%pK, dev=%pK, paddr=%pK, len=%u",
 		idx, buf, (void *)iommu_cb_set.cb_info[idx].dev,
 		(void *)*paddr_ptr, (unsigned int)*len_ptr);
 
@@ -2334,7 +2267,7 @@ static int cam_smmu_unmap_buf_and_remove_from_list(
 		mapping_info);
 
 	CAM_DBG(CAM_SMMU,
-		"region_id=%d, paddr=0x%x, len=%d, dma_map_attrs=%d",
+		"region_id=%d, paddr=%pK, len=%d, dma_map_attrs=%d",
 		mapping_info->region_id, mapping_info->paddr, mapping_info->len,
 		mapping_info->attach->dma_map_attrs);
 
@@ -3717,7 +3650,6 @@ static int cam_smmu_setup_cb(struct cam_context_bank_info *cb,
 	cb->dev = dev;
 	cb->is_fw_allocated = false;
 	cb->is_secheap_allocated = false;
-	cb->is_fwuncached_buf_allocated = false;
 
 	atomic64_set(&cb->monitor_head, -1);
 
@@ -4000,11 +3932,6 @@ static int cam_smmu_get_memory_regions_info(struct device_node *of_node,
 			cb->secheap_support = 1;
 			cb->secheap_info.iova_start = region_start;
 			cb->secheap_info.iova_len = region_len;
-			break;
-		case CAM_SMMU_REGION_FWUNCACHED:
-			cb->fwuncached_region_support = 1;
-			cb->fwuncached_region.iova_start = region_start;
-			cb->fwuncached_region.iova_len = region_len;
 			break;
 		case CAM_SMMU_REGION_QDSS:
 			cb->qdss_support = 1;
@@ -4338,9 +4265,6 @@ static int cam_smmu_component_bind(struct device *dev,
 
 	iommu_cb_set.force_cache_allocs =
 		of_property_read_bool(dev->of_node, "force_cache_allocs");
-	iommu_cb_set.need_shared_buffer_padding =
-		of_property_read_bool(dev->of_node,
-		"need_shared_buffer_padding");
 
 	CAM_DBG(CAM_SMMU, "Main component bound successfully");
 	return 0;

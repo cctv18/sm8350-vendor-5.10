@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/io.h>
@@ -19,7 +19,6 @@
 #include "hfi_intf.h"
 #include "cam_icp_hw_mgr_intf.h"
 #include "cam_debug_util.h"
-#include "cam_compat.h"
 
 #define HFI_VERSION_INFO_MAJOR_VAL  1
 #define HFI_VERSION_INFO_MINOR_VAL  1
@@ -32,9 +31,9 @@
 #define HFI_VERSION_INFO_STEP_BMSK   0xFF
 #define HFI_VERSION_INFO_STEP_SHFT  0
 
-/* TO DO Lower timeout value */
-#define HFI_POLL_DELAY_US 10
-#define HFI_POLL_TIMEOUT_US 1500000
+#define HFI_MAX_POLL_TRY 5
+#define HFI_POLL_DELAY_US 100
+#define HFI_POLL_TIMEOUT_US 10000
 
 static struct hfi_info *g_hfi;
 unsigned int g_icp_mmu_hdl;
@@ -602,13 +601,12 @@ int cam_hfi_resume(struct hfi_mem_info *hfi_mem)
 		return -EINVAL;
 	}
 
-	if (cam_common_read_poll_timeout(icp_base +
-		    HFI_REG_ICP_HOST_INIT_RESPONSE,
-		    HFI_POLL_DELAY_US, HFI_POLL_TIMEOUT_US,
-		    0x1, ICP_INIT_RESP_SUCCESS, &status)) {
-	    CAM_ERR(CAM_HFI, "response poll timed out: status=0x%08x",
-		    status);
-	    return -ETIMEDOUT;
+	if (readl_poll_timeout(icp_base + HFI_REG_ICP_HOST_INIT_RESPONSE,
+			       status, status == ICP_INIT_RESP_SUCCESS,
+			       HFI_POLL_DELAY_US, HFI_POLL_TIMEOUT_US)) {
+		CAM_ERR(CAM_HFI, "response poll timed out: status=0x%08x",
+			status);
+		return -ETIMEDOUT;
 	}
 
 	hfi_irq_enable(g_hfi);
@@ -624,9 +622,9 @@ int cam_hfi_resume(struct hfi_mem_info *hfi_mem)
 	cam_io_w_mb((uint32_t)hfi_mem->shmem.len,
 		icp_base + HFI_REG_SHARED_MEM_SIZE);
 	cam_io_w_mb((uint32_t)hfi_mem->sec_heap.iova,
-		icp_base + HFI_REG_SECONDARY_HEAP_PTR);
+		icp_base + HFI_REG_UNCACHED_HEAP_PTR);
 	cam_io_w_mb((uint32_t)hfi_mem->sec_heap.len,
-		icp_base + HFI_REG_SECONDARY_HEAP_SIZE);
+		icp_base + HFI_REG_UNCACHED_HEAP_SIZE);
 	cam_io_w_mb((uint32_t)hfi_mem->qdss.iova,
 		icp_base + HFI_REG_QDSS_IOVA);
 	cam_io_w_mb((uint32_t)hfi_mem->qdss.len,
@@ -641,26 +639,9 @@ int cam_hfi_resume(struct hfi_mem_info *hfi_mem)
 	cam_io_w_mb((uint32_t)hfi_mem->io_mem2.len,
 		icp_base + HFI_REG_IO2_REGION_SIZE);
 
-	cam_io_w_mb((uint32_t)hfi_mem->fw_uncached.iova,
-		icp_base + HFI_REG_FWUNCACHED_REGION_IOVA);
-	cam_io_w_mb((uint32_t)hfi_mem->fw_uncached.len,
-		icp_base + HFI_REG_FWUNCACHED_REGION_SIZE);
-
-	CAM_DBG(CAM_HFI, "IO1 : [0x%x 0x%x] IO2 [0x%x 0x%x]",
+	CAM_INFO(CAM_HFI, "Resume IO1 : [0x%x 0x%x] IO2 [0x%x 0x%x]",
 		hfi_mem->io_mem.iova, hfi_mem->io_mem.len,
 		hfi_mem->io_mem2.iova, hfi_mem->io_mem2.len);
-
-	CAM_DBG(CAM_HFI, "FwUncached : [0x%x 0x%x] Shared [0x%x 0x%x]",
-		hfi_mem->fw_uncached.iova, hfi_mem->fw_uncached.len,
-		hfi_mem->shmem.iova, hfi_mem->shmem.len);
-
-	CAM_DBG(CAM_HFI, "SecHeap : [0x%x 0x%x] QDSS [0x%x 0x%x]",
-		hfi_mem->sec_heap.iova, hfi_mem->sec_heap.len,
-		hfi_mem->qdss.iova, hfi_mem->qdss.len);
-
-	CAM_DBG(CAM_HFI, "QTbl : [0x%x 0x%x] Sfr [0x%x 0x%x]",
-		hfi_mem->qtbl.iova, hfi_mem->qtbl.len,
-		hfi_mem->sfr_buf.iova, hfi_mem->sfr_buf.len);
 
 	return rc;
 }
@@ -669,10 +650,11 @@ int cam_hfi_init(struct hfi_mem_info *hfi_mem, const struct hfi_ops *hfi_ops,
 		void *priv, uint8_t event_driven_mode)
 {
 	int rc = 0;
-	uint32_t status = 0;
 	struct hfi_qtbl *qtbl;
 	struct hfi_qtbl_hdr *qtbl_hdr;
 	struct hfi_q_hdr *cmd_q_hdr, *msg_q_hdr, *dbg_q_hdr;
+	uint32_t fw_version, status = 0;
+	uint32_t retry_cnt = 0;
 	struct sfr_buf *sfr_buffer;
 	void __iomem *icp_base;
 
@@ -836,9 +818,9 @@ int cam_hfi_init(struct hfi_mem_info *hfi_mem, const struct hfi_ops *hfi_ops,
 	cam_io_w_mb((uint32_t)hfi_mem->shmem.len,
 		icp_base + HFI_REG_SHARED_MEM_SIZE);
 	cam_io_w_mb((uint32_t)hfi_mem->sec_heap.iova,
-		icp_base + HFI_REG_SECONDARY_HEAP_PTR);
+		icp_base + HFI_REG_UNCACHED_HEAP_PTR);
 	cam_io_w_mb((uint32_t)hfi_mem->sec_heap.len,
-		icp_base + HFI_REG_SECONDARY_HEAP_SIZE);
+		icp_base + HFI_REG_UNCACHED_HEAP_SIZE);
 	cam_io_w_mb((uint32_t)ICP_INIT_REQUEST_SET,
 		icp_base + HFI_REG_HOST_ICP_INIT_REQUEST);
 	cam_io_w_mb((uint32_t)hfi_mem->qdss.iova,
@@ -853,39 +835,41 @@ int cam_hfi_init(struct hfi_mem_info *hfi_mem, const struct hfi_ops *hfi_ops,
 		icp_base + HFI_REG_IO2_REGION_IOVA);
 	cam_io_w_mb((uint32_t)hfi_mem->io_mem2.len,
 		icp_base + HFI_REG_IO2_REGION_SIZE);
-	cam_io_w_mb((uint32_t)hfi_mem->fw_uncached.iova,
-		icp_base + HFI_REG_FWUNCACHED_REGION_IOVA);
-	cam_io_w_mb((uint32_t)hfi_mem->fw_uncached.len,
-		icp_base + HFI_REG_FWUNCACHED_REGION_SIZE);
 
-	CAM_DBG(CAM_HFI, "IO1 : [0x%x 0x%x] IO2 [0x%x 0x%x]",
+	CAM_INFO(CAM_HFI, "Init IO1 : [0x%x 0x%x] IO2 [0x%x 0x%x]",
 		hfi_mem->io_mem.iova, hfi_mem->io_mem.len,
 		hfi_mem->io_mem2.iova, hfi_mem->io_mem2.len);
 
-	CAM_DBG(CAM_HFI, "FwUncached : [0x%x 0x%x] Shared [0x%x 0x%x]",
-		hfi_mem->fw_uncached.iova, hfi_mem->fw_uncached.len,
-		hfi_mem->shmem.iova, hfi_mem->shmem.len);
+	fw_version = cam_io_r(icp_base + HFI_REG_FW_VERSION);
 
-	CAM_DBG(CAM_HFI, "SecHeap : [0x%x 0x%x] QDSS [0x%x 0x%x]",
-		hfi_mem->sec_heap.iova, hfi_mem->sec_heap.len,
-		hfi_mem->qdss.iova, hfi_mem->qdss.len);
+	while (retry_cnt < HFI_MAX_POLL_TRY) {
+		readw_poll_timeout((icp_base + HFI_REG_ICP_HOST_INIT_RESPONSE),
+			       status, status == ICP_INIT_RESP_SUCCESS,
+			       HFI_POLL_DELAY_US, HFI_POLL_TIMEOUT_US);
+		CAM_DBG(CAM_HFI, "1: status = %u rc = %d", status, rc);
+		status = cam_io_r_mb(icp_base + HFI_REG_ICP_HOST_INIT_RESPONSE);
+		CAM_DBG(CAM_HFI, "2: status = %u rc = %d", status, rc);
+		if (status == ICP_INIT_RESP_SUCCESS)
+			break;
 
-	CAM_DBG(CAM_HFI, "QTbl : [0x%x 0x%x] Sfr [0x%x 0x%x]",
-		hfi_mem->qtbl.iova, hfi_mem->qtbl.len,
-		hfi_mem->sfr_buf.iova, hfi_mem->sfr_buf.len);
+		if (status == ICP_INIT_RESP_FAILED) {
+			CAM_ERR(CAM_HFI,
+				"ICP Init Failed. status %u fw version :[%x]",
+				status, fw_version);
+			goto regions_fail;
+		}
+		retry_cnt++;
+	}
 
-	if (cam_common_read_poll_timeout(icp_base +
-		    HFI_REG_ICP_HOST_INIT_RESPONSE,
-		    HFI_POLL_DELAY_US, HFI_POLL_TIMEOUT_US,
-		    0x1, ICP_INIT_RESP_SUCCESS, &status)) {
-		CAM_ERR(CAM_HFI, "response poll timed out: status=0x%08x",
-			status);
-		rc = -ETIMEDOUT;
+	if ((retry_cnt == HFI_MAX_POLL_TRY) &&
+		(status != ICP_INIT_RESP_SUCCESS)) {
+		CAM_ERR(CAM_HFI,
+			"Reached Max retries. status = %u fw version : [%x]",
+				status, fw_version);
 		goto regions_fail;
 	}
 
-	CAM_DBG(CAM_HFI, "ICP fw version: 0x%x",
-		cam_io_r(icp_base + HFI_REG_FW_VERSION));
+	CAM_INFO(CAM_HFI, "fw version : [%x]", fw_version);
 
 	g_hfi->hfi_state = HFI_READY;
 	g_hfi->cmd_q_state = true;
@@ -919,7 +903,7 @@ void cam_hfi_deinit(void)
 	g_hfi->cmd_q_state = false;
 	g_hfi->msg_q_state = false;
 
-	cam_free_clear((void *)g_hfi);
+	kzfree(g_hfi);
 	g_hfi = NULL;
 
 err:

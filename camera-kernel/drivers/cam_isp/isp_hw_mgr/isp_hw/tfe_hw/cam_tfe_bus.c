@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/ratelimit.h>
@@ -20,7 +20,6 @@
 #include "cam_tfe_soc.h"
 #include "cam_debug_util.h"
 #include "cam_cpas_api.h"
-#include "cam_tfe_csid_hw_intf.h"
 
 
 static const char drv_name[] = "tfe_bus";
@@ -71,12 +70,10 @@ struct cam_tfe_bus_common_data {
 	uint32_t                                    secure_mode;
 	uint32_t                                    num_sec_out;
 	uint32_t                                    comp_done_shift;
-	uint32_t                                    rdi_width;
 	bool                                        is_lite;
 	bool                                        support_consumed_addr;
 	cam_hw_mgr_event_cb_func                    event_cb;
 	bool                        rup_irq_enable[CAM_TFE_BUS_RUP_GRP_MAX];
-	bool                                        pdaf_rdi2_mux_en;
 };
 
 struct cam_tfe_bus_wm_resource_data {
@@ -155,7 +152,6 @@ struct cam_tfe_bus_priv {
 	struct cam_tfe_bus_common_data      common_data;
 	uint32_t                            num_client;
 	uint32_t                            num_out;
-	uint32_t                            num_comp_grp;
 	uint32_t                            top_bus_wr_irq_shift;
 
 	struct cam_isp_resource_node  bus_client[CAM_TFE_BUS_MAX_CLIENTS];
@@ -179,9 +175,6 @@ static bool cam_tfe_bus_can_be_secure(uint32_t out_id)
 	case CAM_TFE_BUS_TFE_OUT_RDI0:
 	case CAM_TFE_BUS_TFE_OUT_RDI1:
 	case CAM_TFE_BUS_TFE_OUT_RDI2:
-	case CAM_TFE_BUS_TFE_OUT_DS4:
-	case CAM_TFE_BUS_TFE_OUT_DS16:
-	case CAM_TFE_BUS_TFE_OUT_AI:
 		return true;
 
 	case CAM_TFE_BUS_TFE_OUT_STATS_HDR_BE:
@@ -189,7 +182,6 @@ static bool cam_tfe_bus_can_be_secure(uint32_t out_id)
 	case CAM_TFE_BUS_TFE_OUT_STATS_TL_BG:
 	case CAM_TFE_BUS_TFE_OUT_STATS_BF:
 	case CAM_TFE_BUS_TFE_OUT_STATS_AWB_BG:
-	case CAM_TFE_BUS_TFE_OUT_STATS_RS:
 	default:
 		return false;
 	}
@@ -221,14 +213,6 @@ static enum cam_tfe_bus_tfe_out_id
 		return CAM_TFE_BUS_TFE_OUT_STATS_BF;
 	case CAM_ISP_TFE_OUT_RES_STATS_AWB_BG:
 		return CAM_TFE_BUS_TFE_OUT_STATS_AWB_BG;
-	case CAM_ISP_TFE_OUT_RES_STATS_RS:
-		return CAM_TFE_BUS_TFE_OUT_STATS_RS;
-	case CAM_ISP_TFE_OUT_RES_DS4:
-		return CAM_TFE_BUS_TFE_OUT_DS4;
-	case CAM_ISP_TFE_OUT_RES_DS16:
-		return CAM_TFE_BUS_TFE_OUT_DS16;
-	case CAM_ISP_TFE_OUT_RES_AI:
-		return CAM_TFE_BUS_TFE_OUT_AI;
 	default:
 		return CAM_TFE_BUS_TFE_OUT_MAX;
 	}
@@ -299,32 +283,6 @@ static int cam_tfe_bus_get_num_wm(
 			break;
 		}
 		break;
-	case CAM_TFE_BUS_TFE_OUT_DS4:
-		switch (format) {
-		case CAM_FORMAT_PD10:
-			return 1;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_DS16:
-		switch (format) {
-		case CAM_FORMAT_PD10:
-			return 1;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_AI:
-		switch (format) {
-		case CAM_FORMAT_NV12:
-		case CAM_FORMAT_TP10:
-		case CAM_FORMAT_PD10:
-			return 2;
-		default:
-			break;
-		}
-		break;
 	case CAM_TFE_BUS_TFE_OUT_STATS_HDR_BE:
 	case CAM_TFE_BUS_TFE_OUT_STATS_HDR_BHIST:
 	case CAM_TFE_BUS_TFE_OUT_STATS_TL_BG:
@@ -332,14 +290,6 @@ static int cam_tfe_bus_get_num_wm(
 	case CAM_TFE_BUS_TFE_OUT_STATS_AWB_BG:
 		switch (format) {
 		case CAM_FORMAT_PLAIN64:
-			return 1;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_STATS_RS:
-		switch (format) {
-		case CAM_FORMAT_PLAIN32:
 			return 1;
 		default:
 			break;
@@ -357,8 +307,7 @@ static int cam_tfe_bus_get_num_wm(
 
 static int cam_tfe_bus_get_wm_idx(
 	enum cam_tfe_bus_tfe_out_id tfe_out_res_id,
-	enum cam_tfe_bus_plane_type plane,
-	bool pdaf_rdi2_mux_en)
+	enum cam_tfe_bus_plane_type plane)
 {
 	int wm_idx = -1;
 
@@ -393,10 +342,7 @@ static int cam_tfe_bus_get_wm_idx(
 	case CAM_TFE_BUS_TFE_OUT_PDAF:
 		switch (plane) {
 		case PLANE_Y:
-			if (pdaf_rdi2_mux_en)
-				wm_idx = 9;
-			else
-				wm_idx = 10;
+			wm_idx = 9;
 			break;
 		default:
 			break;
@@ -466,44 +412,7 @@ static int cam_tfe_bus_get_wm_idx(
 			break;
 		}
 		break;
-	case CAM_TFE_BUS_TFE_OUT_STATS_RS:
-		switch (plane) {
-		case PLANE_Y:
-			wm_idx = 15;
-			break;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_DS4:
-		switch (plane) {
-		case PLANE_Y:
-			wm_idx = 11;
-			break;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_DS16:
-		switch (plane) {
-		case PLANE_Y:
-			wm_idx = 12;
-			break;
-		default:
-			break;
-		}
-		break;
-	case CAM_TFE_BUS_TFE_OUT_AI:
-		switch (plane) {
-		case PLANE_Y:
-			wm_idx = 13;
-			break;
-		case PLANE_C:
-			wm_idx = 14;
-		default:
-			break;
-		}
-		break;
+
 	default:
 		break;
 	}
@@ -553,14 +462,12 @@ static enum cam_tfe_bus_packer_format
 static int cam_tfe_bus_acquire_rdi_wm(
 	struct cam_tfe_bus_wm_resource_data  *rsrc_data)
 {
-	int rdi_width = rsrc_data->common_data->rdi_width;
 	switch (rsrc_data->format) {
 	case CAM_FORMAT_MIPI_RAW_6:
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 6, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 6, 64) / 64;
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -576,8 +483,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 8, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 8, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -592,8 +499,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 10, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 10, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -608,8 +515,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 12, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 12, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -624,8 +531,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 14, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 14, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -644,8 +551,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 16, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 16, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -662,8 +569,8 @@ static int cam_tfe_bus_acquire_rdi_wm(
 		rsrc_data->pack_fmt = 0xA;
 		if (rsrc_data->mode == CAM_ISP_TFE_WM_LINE_BASED_MODE) {
 			rsrc_data->width =
-				ALIGNUP(rsrc_data->width * 64, rdi_width) /
-					rdi_width;
+				ALIGNUP(rsrc_data->width * 64, 64) / 64;
+
 			rsrc_data->en_cfg = 0x1;
 		} else {
 			rsrc_data->width =
@@ -684,15 +591,15 @@ static int cam_tfe_bus_acquire_rdi_wm(
 }
 
 static int cam_tfe_bus_acquire_wm(
-	struct cam_tfe_bus_priv                  *bus_priv,
-	struct cam_isp_tfe_out_port_generic_info *out_port_info,
-	struct cam_isp_resource_node            **wm_res,
-	void                                     *tasklet,
-	enum cam_tfe_bus_tfe_out_id               tfe_out_res_id,
-	enum cam_tfe_bus_plane_type               plane,
-	uint32_t                                 *client_done_mask,
-	uint32_t                                  is_dual,
-	enum cam_tfe_bus_comp_grp_id             *comp_grp_id)
+	struct cam_tfe_bus_priv               *bus_priv,
+	struct cam_isp_tfe_out_port_info      *out_port_info,
+	struct cam_isp_resource_node         **wm_res,
+	void                                  *tasklet,
+	enum cam_tfe_bus_tfe_out_id            tfe_out_res_id,
+	enum cam_tfe_bus_plane_type            plane,
+	uint32_t                              *client_done_mask,
+	uint32_t                               is_dual,
+	enum cam_tfe_bus_comp_grp_id          *comp_grp_id)
 {
 	struct cam_isp_resource_node         *wm_res_local = NULL;
 	struct cam_tfe_bus_wm_resource_data  *rsrc_data = NULL;
@@ -701,8 +608,7 @@ static int cam_tfe_bus_acquire_wm(
 
 	*wm_res = NULL;
 	/* No need to allocate for BUS TFE OUT to WM is fixed. */
-	wm_idx = cam_tfe_bus_get_wm_idx(tfe_out_res_id, plane,
-		bus_priv->common_data.pdaf_rdi2_mux_en);
+	wm_idx = cam_tfe_bus_get_wm_idx(tfe_out_res_id, plane);
 	if (wm_idx < 0 || wm_idx >= bus_priv->num_client) {
 		CAM_ERR(CAM_ISP, "Unsupported TFE out %d plane %d",
 			tfe_out_res_id, plane);
@@ -989,15 +895,15 @@ static bool cam_tfe_bus_match_comp_grp(
 }
 
 static int cam_tfe_bus_acquire_comp_grp(
-	struct cam_tfe_bus_priv                  *bus_priv,
-	struct cam_isp_tfe_out_port_generic_info *out_port_info,
-	void                                     *tasklet,
-	uint32_t                                  is_dual,
-	uint32_t                                  is_master,
-	struct cam_isp_resource_node            **comp_grp,
-	enum cam_tfe_bus_comp_grp_id              comp_grp_id,
-	struct cam_isp_resource_node             *out_rsrc,
-	uint32_t                                  source_group)
+	struct cam_tfe_bus_priv             *bus_priv,
+	struct cam_isp_tfe_out_port_info    *out_port_info,
+	void                                *tasklet,
+	uint32_t                             is_dual,
+	uint32_t                             is_master,
+	struct cam_isp_resource_node       **comp_grp,
+	enum cam_tfe_bus_comp_grp_id         comp_grp_id,
+	struct cam_isp_resource_node        *out_rsrc,
+	uint32_t                             source_group)
 {
 	int rc = 0;
 	struct cam_isp_resource_node      *comp_grp_local = NULL;
@@ -1790,7 +1696,7 @@ static int cam_tfe_bus_bufdone_bottom_half(
 
 	common_data = &bus_priv->common_data;
 
-	for (i = 0; i < bus_priv->num_comp_grp; i++) {
+	for (i = 0; i < CAM_TFE_BUS_COMP_GRP_MAX; i++) {
 		if (!(evt_payload->bus_irq_val[0] &
 			bus_priv->comp_buf_done_mask))
 			break;
@@ -1867,7 +1773,7 @@ static void cam_tfe_bus_error_bottom_half(
 		CAM_INFO(CAM_ISP, "IMAGE_SIZE_VIOLATION val :0x%x",
 			evt_payload->image_size_violation_status);
 
-		for (i = 0; i < bus_priv->num_client; i++) {
+		for (i = 0; i < CAM_TFE_BUS_MAX_CLIENTS; i++) {
 			if (!(evt_payload->image_size_violation_status >> i))
 				break;
 
@@ -1895,7 +1801,7 @@ static void cam_tfe_bus_error_bottom_half(
 	}
 
 	if (overflow_status) {
-		for (i = 0; i < bus_priv->num_client; i++) {
+		for (i = 0; i < CAM_TFE_BUS_MAX_CLIENTS; i++) {
 
 			if (!(evt_payload->overflow_status >> i))
 				break;
@@ -1975,9 +1881,7 @@ static int cam_tfe_bus_update_wm(void *priv, void *cmd_args,
 	struct cam_buf_io_cfg                *io_cfg;
 	struct cam_tfe_bus_tfe_out_data      *tfe_out_data = NULL;
 	struct cam_tfe_bus_wm_resource_data  *wm_data = NULL;
-	struct cam_cdm_utils_ops             *cdm_util_ops;
 	uint32_t *reg_val_pair;
-	uint32_t num_regval_pairs = 0;
 	uint32_t i, j, size = 0;
 	uint32_t frame_inc = 0, val;
 
@@ -1987,9 +1891,7 @@ static int cam_tfe_bus_update_wm(void *priv, void *cmd_args,
 	tfe_out_data = (struct cam_tfe_bus_tfe_out_data *)
 		update_buf->res->res_priv;
 
-	cdm_util_ops = tfe_out_data->cdm_util_ops;
-
-	if (!tfe_out_data || !cdm_util_ops) {
+	if (!tfe_out_data || !tfe_out_data->cdm_util_ops) {
 		CAM_ERR(CAM_ISP, "Failed! Invalid data");
 		return -EINVAL;
 	}
@@ -2058,32 +1960,21 @@ static int cam_tfe_bus_update_wm(void *priv, void *cmd_args,
 			wm_data->en_cfg);
 	}
 
-	num_regval_pairs = j / 2;
+	size = tfe_out_data->cdm_util_ops->cdm_required_size_reg_random(j/2);
 
-	if (num_regval_pairs) {
-		size = cdm_util_ops->cdm_required_size_reg_random(
-			num_regval_pairs);
-
-		/* cdm util returns dwords, need to convert to bytes */
-		if ((size * 4) > update_buf->cmd.size) {
-			CAM_ERR(CAM_ISP,
-				"Failed! Buf size:%d insufficient, expected size:%d",
-				update_buf->cmd.size, size);
-			return -ENOMEM;
-		}
-
-		cdm_util_ops->cdm_write_regrandom(
-			update_buf->cmd.cmd_buf_addr,
-			num_regval_pairs, reg_val_pair);
-
-		/* cdm util returns dwords, need to convert to bytes */
-		update_buf->cmd.used_bytes = size * 4;
-	} else {
-		update_buf->cmd.used_bytes = 0;
-		CAM_DBG(CAM_ISP,
-			"No reg val pairs. num_wms: %u",
-			tfe_out_data->num_wm);
+	/* cdm util returns dwords, need to convert to bytes */
+	if ((size * 4) > update_buf->cmd.size) {
+		CAM_ERR(CAM_ISP,
+			"Failed! Buf size:%d insufficient, expected size:%d",
+			update_buf->cmd.size, size);
+		return -ENOMEM;
 	}
+
+	tfe_out_data->cdm_util_ops->cdm_write_regrandom(
+		update_buf->cmd.cmd_buf_addr, j/2, reg_val_pair);
+
+	/* cdm util returns dwords, need to convert to bytes */
+	update_buf->cmd.used_bytes = size * 4;
 
 	return 0;
 }
@@ -2095,10 +1986,8 @@ static int cam_tfe_bus_update_hfr(void *priv, void *cmd_args,
 	struct cam_isp_hw_get_cmd_update         *update_hfr;
 	struct cam_tfe_bus_tfe_out_data          *tfe_out_data = NULL;
 	struct cam_tfe_bus_wm_resource_data      *wm_data = NULL;
-	struct cam_cdm_utils_ops                 *cdm_util_ops;
 	struct cam_isp_tfe_port_hfr_config       *hfr_cfg = NULL;
 	uint32_t *reg_val_pair;
-	uint32_t num_regval_pairs = 0;
 	uint32_t  i, j, size = 0;
 
 	bus_priv = (struct cam_tfe_bus_priv  *) priv;
@@ -2107,9 +1996,7 @@ static int cam_tfe_bus_update_hfr(void *priv, void *cmd_args,
 	tfe_out_data = (struct cam_tfe_bus_tfe_out_data *)
 		update_hfr->res->res_priv;
 
-	cdm_util_ops = tfe_out_data->cdm_util_ops;
-
-	if (!tfe_out_data || !cdm_util_ops) {
+	if (!tfe_out_data || !tfe_out_data->cdm_util_ops) {
 		CAM_ERR(CAM_ISP, "Failed! Invalid data");
 		return -EINVAL;
 	}
@@ -2155,32 +2042,21 @@ static int cam_tfe_bus_update_hfr(void *priv, void *cmd_args,
 			wm_data->index, wm_data->irq_subsample_pattern);
 	}
 
-	num_regval_pairs = j / 2;
+	size = tfe_out_data->cdm_util_ops->cdm_required_size_reg_random(j/2);
 
-	if (num_regval_pairs) {
-		size = cdm_util_ops->cdm_required_size_reg_random(
-			num_regval_pairs);
-
-		/* cdm util returns dwords, need to convert to bytes */
-		if ((size * 4) > update_hfr->cmd.size) {
-			CAM_ERR(CAM_ISP,
-				"Failed! Buf size:%d insufficient, expected size:%d",
-				update_hfr->cmd.size, size);
-			return -ENOMEM;
-		}
-
-		cdm_util_ops->cdm_write_regrandom(
-			update_hfr->cmd.cmd_buf_addr,
-			num_regval_pairs, reg_val_pair);
-
-		/* cdm util returns dwords, need to convert to bytes */
-		update_hfr->cmd.used_bytes = size * 4;
-	} else {
-		update_hfr->cmd.used_bytes = 0;
-		CAM_DBG(CAM_ISP,
-			"No reg val pairs. num_wms: %u",
-			tfe_out_data->num_wm);
+	/* cdm util returns dwords, need to convert to bytes */
+	if ((size * 4) > update_hfr->cmd.size) {
+		CAM_ERR(CAM_ISP,
+			"Failed! Buf size:%d insufficient, expected size:%d",
+			update_hfr->cmd.size, size);
+		return -ENOMEM;
 	}
+
+	tfe_out_data->cdm_util_ops->cdm_write_regrandom(
+		update_hfr->cmd.cmd_buf_addr, j/2, reg_val_pair);
+
+	/* cdm util returns dwords, need to convert to bytes */
+	update_hfr->cmd.used_bytes = size * 4;
 
 	return 0;
 }
@@ -2323,7 +2199,7 @@ static int cam_tfe_bus_dump_bus_info(
 			wm_data->stride);
 	}
 
-	for (i = 0; i < bus_priv->num_client; i++) {
+	for (i = 0; i < CAM_TFE_BUS_MAX_CLIENTS; i++) {
 		wm_data = bus_priv->bus_client[i].res_priv;
 		/* disable WM */
 			cam_io_w_mb(0, common_data->mem_base +
@@ -2395,7 +2271,6 @@ static int cam_tfe_bus_process_cmd(void *priv,
 	int rc = -EINVAL;
 	uint32_t i, val;
 	bool *support_consumed_addr;
-	bool *pdaf_rdi2_mux_en;
 
 	if (!priv || !cmd_args) {
 		CAM_ERR_RATE_LIMIT(CAM_ISP, "Invalid input arguments");
@@ -2438,11 +2313,6 @@ static int cam_tfe_bus_process_cmd(void *priv,
 		break;
 	case CAM_ISP_HW_CMD_DUMP_BUS_INFO:
 		rc = cam_tfe_bus_dump_bus_info(priv, cmd_args, arg_size);
-		break;
-	case CAM_ISP_HW_CMD_IS_PDAF_RDI2_MUX_EN:
-		bus_priv = (struct cam_tfe_bus_priv  *) priv;
-		pdaf_rdi2_mux_en = (bool *)cmd_args;
-		*pdaf_rdi2_mux_en = bus_priv->common_data.pdaf_rdi2_mux_en;
 		break;
 	default:
 		CAM_ERR_RATE_LIMIT(CAM_ISP, "Invalid camif process command:%d",
@@ -2491,7 +2361,6 @@ int cam_tfe_bus_init(
 
 	bus_priv->num_client                   = hw_info->num_client;
 	bus_priv->num_out                      = hw_info->num_out;
-	bus_priv->num_comp_grp                 = hw_info->num_comp_grp;
 	bus_priv->top_bus_wr_irq_shift         = hw_info->top_bus_wr_irq_shift;
 	bus_priv->common_data.comp_done_shift  = hw_info->comp_done_shift;
 
@@ -2507,8 +2376,6 @@ int cam_tfe_bus_init(
 	bus_priv->comp_rup_done_mask      = hw_info->comp_rup_done_mask;
 	bus_priv->common_data.support_consumed_addr =
 		hw_info->support_consumed_addr;
-	bus_priv->common_data.pdaf_rdi2_mux_en = hw_info->pdaf_rdi2_mux_en;
-	bus_priv->common_data.rdi_width = hw_info->rdi_width;
 
 	for (i = 0; i < CAM_TFE_BUS_IRQ_REGISTERS_MAX; i++)
 		bus_priv->bus_irq_error_mask[i] =
@@ -2537,7 +2404,7 @@ int cam_tfe_bus_init(
 		}
 	}
 
-	for (i = 0; i < bus_priv->num_comp_grp; i++) {
+	for (i = 0; i < CAM_TFE_BUS_COMP_GRP_MAX; i++) {
 		rc = cam_tfe_bus_init_comp_grp(i, soc_info,
 			bus_priv, bus_hw_info,
 			&bus_priv->comp_grp[i]);
@@ -2579,7 +2446,7 @@ deinit_tfe_out:
 
 deinit_comp_grp:
 	if (i < 0)
-		i = bus_priv->num_comp_grp;
+		i = CAM_TFE_BUS_COMP_GRP_MAX;
 	for (--i; i >= 0; i--)
 		cam_tfe_bus_deinit_comp_grp(&bus_priv->comp_grp[i]);
 
@@ -2626,7 +2493,7 @@ int cam_tfe_bus_deinit(
 				"Deinit WM failed rc=%d", rc);
 	}
 
-	for (i = 0; i < bus_priv->num_comp_grp; i++) {
+	for (i = 0; i < CAM_TFE_BUS_COMP_GRP_MAX; i++) {
 		rc = cam_tfe_bus_deinit_comp_grp(&bus_priv->comp_grp[i]);
 		if (rc < 0)
 			CAM_ERR(CAM_ISP,

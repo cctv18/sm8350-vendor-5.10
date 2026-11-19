@@ -301,8 +301,7 @@ static int32_t cam_sensor_i2c_pkt_parse(struct cam_sensor_ctrl_t *s_ctrl,
 		goto end;
 	}
 	default:
-		CAM_ERR(CAM_SENSOR, "Invalid Packet Header opcode: %d",
-			csl_packet->header.op_code & 0xFFFFFF);
+		CAM_ERR(CAM_SENSOR, "Invalid Packet Header");
 		rc = -EINVAL;
 		goto end;
 	}
@@ -360,7 +359,7 @@ static int32_t cam_sensor_i2c_modes_util(
 		rc = camera_io_dev_write_continuous(
 			io_master_info,
 			&(i2c_list->i2c_settings),
-			CAM_SENSOR_I2C_WRITE_SEQ);
+			0);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
 				"Failed to seq write I2C settings: %d",
@@ -371,7 +370,7 @@ static int32_t cam_sensor_i2c_modes_util(
 		rc = camera_io_dev_write_continuous(
 			io_master_info,
 			&(i2c_list->i2c_settings),
-			CAM_SENSOR_I2C_WRITE_BURST);
+			1);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
 				"Failed to burst write I2C settings: %d",
@@ -428,51 +427,25 @@ int32_t cam_sensor_update_i2c_info(struct cam_cmd_i2c_info *i2c_info,
 	return rc;
 }
 
-int32_t cam_sensor_update_slave_info(void *probe_info,
-	uint32_t cmd, struct cam_sensor_ctrl_t *s_ctrl, uint8_t probe_ver)
+int32_t cam_sensor_update_slave_info(struct cam_cmd_probe *probe_info,
+	struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int32_t rc = 0;
-	struct cam_cmd_probe *sensor_probe_info;
-	struct cam_cmd_probe_v2 *sensor_probe_info_v2;
 
-	memset(s_ctrl->sensor_name, 0, CAM_SENSOR_NAME_MAX_SIZE);
+	s_ctrl->sensordata->slave_info.sensor_id_reg_addr =
+		probe_info->reg_addr;
+	s_ctrl->sensordata->slave_info.sensor_id =
+		probe_info->expected_data;
+	s_ctrl->sensordata->slave_info.sensor_id_mask =
+		probe_info->data_mask;
+	/* Userspace passes the pipeline delay in reserved field */
+	s_ctrl->pipeline_delay =
+		probe_info->reserved;
 
-	if (probe_ver == CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE) {
-		sensor_probe_info = (struct cam_cmd_probe *)probe_info;
-		s_ctrl->sensordata->slave_info.sensor_id_reg_addr =
-			sensor_probe_info->reg_addr;
-		s_ctrl->sensordata->slave_info.sensor_id =
-			sensor_probe_info->expected_data;
-		s_ctrl->sensordata->slave_info.sensor_id_mask =
-			sensor_probe_info->data_mask;
-		s_ctrl->pipeline_delay =
-			sensor_probe_info->reserved;
-
-		s_ctrl->sensor_probe_addr_type = sensor_probe_info->addr_type;
-		s_ctrl->sensor_probe_data_type = sensor_probe_info->data_type;
-	} else if (probe_ver == CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE_V2) {
-		sensor_probe_info_v2 = (struct cam_cmd_probe_v2 *)probe_info;
-		s_ctrl->sensordata->slave_info.sensor_id_reg_addr =
-			sensor_probe_info_v2->reg_addr;
-		s_ctrl->sensordata->slave_info.sensor_id =
-			sensor_probe_info_v2->expected_data;
-		s_ctrl->sensordata->slave_info.sensor_id_mask =
-			sensor_probe_info_v2->data_mask;
-		s_ctrl->pipeline_delay =
-			sensor_probe_info_v2->pipeline_delay;
-
-		s_ctrl->sensor_probe_addr_type =
-			sensor_probe_info_v2->addr_type;
-		s_ctrl->sensor_probe_data_type =
-			sensor_probe_info_v2->data_type;
-
-		memcpy(s_ctrl->sensor_name, sensor_probe_info_v2->sensor_name,
-			CAM_SENSOR_NAME_MAX_SIZE-1);
-	}
-
+	s_ctrl->sensor_probe_addr_type =  probe_info->addr_type;
+	s_ctrl->sensor_probe_data_type =  probe_info->data_type;
 	CAM_DBG(CAM_SENSOR,
-		"%s Sensor Addr: 0x%x sensor_id: 0x%x sensor_mask: 0x%x sensor_pipeline_delay:0x%x",
-		s_ctrl->sensor_name,
+		"Sensor Addr: 0x%x sensor_id: 0x%x sensor_mask: 0x%x sensor_pipeline_delay:0x%x",
 		s_ctrl->sensordata->slave_info.sensor_id_reg_addr,
 		s_ctrl->sensordata->slave_info.sensor_id,
 		s_ctrl->sensordata->slave_info.sensor_id_mask,
@@ -482,26 +455,18 @@ int32_t cam_sensor_update_slave_info(void *probe_info,
 
 int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
 	struct cam_sensor_ctrl_t *s_ctrl,
-	int32_t cmd_buf_num, uint32_t cmd,
-	uint32_t cmd_buf_length, size_t remain_len,
-	uint32_t probe_ver)
+	int32_t cmd_buf_num, uint32_t cmd_buf_length, size_t remain_len)
 {
 	int32_t rc = 0;
-	size_t required_size = 0;
 
 	switch (cmd_buf_num) {
 	case 0: {
 		struct cam_cmd_i2c_info *i2c_info = NULL;
-		void *probe_info;
+		struct cam_cmd_probe *probe_info;
 
-		if (probe_ver == CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE)
-			required_size = sizeof(struct cam_cmd_i2c_info) +
-				sizeof(struct cam_cmd_probe);
-		else if(probe_ver == CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE_V2)
-			required_size = sizeof(struct cam_cmd_i2c_info) +
-				sizeof(struct cam_cmd_probe_v2);
-
-		if (remain_len < required_size) {
+		if (remain_len <
+			(sizeof(struct cam_cmd_i2c_info) +
+			sizeof(struct cam_cmd_probe))) {
 			CAM_ERR(CAM_SENSOR,
 				"not enough buffer for cam_cmd_i2c_info");
 			return -EINVAL;
@@ -512,9 +477,9 @@ int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
 			CAM_ERR(CAM_SENSOR, "Failed in Updating the i2c Info");
 			return rc;
 		}
-		probe_info = cmd_buf + sizeof(struct cam_cmd_i2c_info);
-		rc = cam_sensor_update_slave_info(probe_info, cmd, s_ctrl,
-							probe_ver);
+		probe_info = (struct cam_cmd_probe *)
+			(cmd_buf + sizeof(struct cam_cmd_i2c_info));
+		rc = cam_sensor_update_slave_info(probe_info, s_ctrl);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR, "Updating the slave Info");
 			return rc;
@@ -540,8 +505,7 @@ int32_t cam_handle_cmd_buffers_for_probe(void *cmd_buf,
 	return rc;
 }
 
-int32_t cam_handle_mem_ptr(uint64_t handle, uint32_t cmd,
-	struct cam_sensor_ctrl_t *s_ctrl)
+int32_t cam_handle_mem_ptr(uint64_t handle, struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int rc = 0, i;
 	uint32_t *cmd_buf;
@@ -552,7 +516,6 @@ int32_t cam_handle_mem_ptr(uint64_t handle, uint32_t cmd,
 	uintptr_t cmd_buf1 = 0;
 	uintptr_t packet = 0;
 	size_t    remain_len = 0;
-	uint32_t probe_ver = 0;
 
 	rc = cam_mem_get_cpu_buf(handle,
 		&packet, &len);
@@ -589,9 +552,6 @@ int32_t cam_handle_mem_ptr(uint64_t handle, uint32_t cmd,
 		goto end;
 	}
 
-	probe_ver = pkt->header.op_code & 0xFFFFFF;
-	CAM_DBG(CAM_SENSOR, "Received Header opcode: %u", probe_ver);
-
 	for (i = 0; i < pkt->num_cmd_buf; i++) {
 		if (!(cmd_desc[i].length))
 			continue;
@@ -620,7 +580,7 @@ int32_t cam_handle_mem_ptr(uint64_t handle, uint32_t cmd,
 		ptr = (void *) cmd_buf;
 
 		rc = cam_handle_cmd_buffers_for_probe(ptr, s_ctrl,
-			i, cmd, cmd_desc[i].length, remain_len, probe_ver);
+			i, cmd_desc[i].length, remain_len);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
 				"Failed to parse the command Buffer Header");
@@ -731,13 +691,12 @@ int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 		&chipid, CAMERA_SENSOR_I2C_TYPE_WORD,
 		CAMERA_SENSOR_I2C_TYPE_WORD);
 
-	CAM_DBG(CAM_SENSOR, "%s read id: 0x%x expected id 0x%x:",
-		s_ctrl->sensor_name, chipid, slave_info->sensor_id);
+	CAM_DBG(CAM_SENSOR, "read id: 0x%x expected id 0x%x:",
+		chipid, slave_info->sensor_id);
 
 	if (cam_sensor_id_by_mask(s_ctrl, chipid) != slave_info->sensor_id) {
-		CAM_WARN(CAM_SENSOR, "%s read id: 0x%x expected id 0x%x:",
-				s_ctrl->sensor_name, chipid,
-				slave_info->sensor_id);
+		CAM_WARN(CAM_SENSOR, "read id: 0x%x expected id 0x%x:",
+				chipid, slave_info->sensor_id);
 		return -ENODEV;
 	}
 	return rc;
@@ -767,23 +726,21 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	switch (cmd->op_code) {
 	case CAM_SENSOR_PROBE_CMD: {
 		if (s_ctrl->is_probe_succeed == 1) {
-			CAM_WARN(CAM_SENSOR,
-				"Sensor %s already Probed in the slot",
-				s_ctrl->sensor_name);
+			CAM_ERR(CAM_SENSOR,
+				"Already Sensor Probed in the slot");
 			break;
 		}
 
 		if (cmd->handle_type ==
 			CAM_HANDLE_MEM_HANDLE) {
-			rc = cam_handle_mem_ptr(cmd->handle, cmd->op_code,
-				s_ctrl);
+			rc = cam_handle_mem_ptr(cmd->handle, s_ctrl);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR, "Get Buffer Handle Failed");
 				goto release_mutex;
 			}
 		} else {
 			CAM_ERR(CAM_SENSOR, "Invalid Command Type: %d",
-				cmd->handle_type);
+				 cmd->handle_type);
 			rc = -EINVAL;
 			goto release_mutex;
 		}
@@ -795,8 +752,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			s_ctrl->sensordata->power_info.power_setting_size);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
-				"Fail in filling vreg params for %s PUP rc %d",
-				s_ctrl->sensor_name, rc);
+				"Fail in filling vreg params for PUP rc %d",
+				 rc);
 			goto free_power_settings;
 		}
 
@@ -807,48 +764,35 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			s_ctrl->sensordata->power_info.power_down_setting_size);
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR,
-				"Fail in filling vreg params for %s PDOWN rc %d",
-				s_ctrl->sensor_name, rc);
+				"Fail in filling vreg params for PDOWN rc %d",
+				 rc);
 			goto free_power_settings;
 		}
 
 		/* Power up and probe sensor */
 		rc = cam_sensor_power_up(s_ctrl);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR,
-				"Power up failed for %s sensor_id: 0x%x, slave_addr: 0x%x",
-				s_ctrl->sensor_name,
-				s_ctrl->sensordata->slave_info.sensor_id,
-				s_ctrl->sensordata->slave_info.sensor_slave_addr
-				);
+			CAM_ERR(CAM_SENSOR, "power up failed");
 			goto free_power_settings;
 		}
 
 		/* Match sensor ID */
 		rc = cam_sensor_match_id(s_ctrl);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR,
-				"Probe failed for %s slot:%d, slave_addr:0x%x, sensor_id:0x%x",
-				s_ctrl->sensor_name,
-				s_ctrl->soc_info.index,
-				s_ctrl->sensordata->slave_info.sensor_slave_addr,
-				s_ctrl->sensordata->slave_info.sensor_id);
 			cam_sensor_power_down(s_ctrl);
 			msleep(20);
 			goto free_power_settings;
 		}
 
 		CAM_INFO(CAM_SENSOR,
-			"Probe success for %s slot:%d,slave_addr:0x%x,sensor_id:0x%x",
-			s_ctrl->sensor_name,
+			"Probe success,slot:%d,slave_addr:0x%x,sensor_id:0x%x",
 			s_ctrl->soc_info.index,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr,
 			s_ctrl->sensordata->slave_info.sensor_id);
 
 		rc = cam_sensor_power_down(s_ctrl);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR, "Fail in %s sensor Power Down",
-				s_ctrl->sensor_name);
+			CAM_ERR(CAM_SENSOR, "fail in Sensor Power Down");
 			goto free_power_settings;
 		}
 		/*
@@ -866,16 +810,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		if ((s_ctrl->is_probe_succeed == 0) ||
 			(s_ctrl->sensor_state != CAM_SENSOR_INIT)) {
 			CAM_WARN(CAM_SENSOR,
-				"Not in right state to aquire %s state: %d",
-				s_ctrl->sensor_name, s_ctrl->sensor_state);
+				"Not in right state to aquire %d",
+				s_ctrl->sensor_state);
 			rc = -EINVAL;
 			goto release_mutex;
 		}
 
 		if (s_ctrl->bridge_intf.device_hdl != -1) {
-			CAM_ERR(CAM_SENSOR,
-				"%s Device is already acquired",
-				s_ctrl->sensor_name);
+			CAM_ERR(CAM_SENSOR, "Device is already acquired");
 			rc = -EINVAL;
 			goto release_mutex;
 		}
@@ -899,8 +841,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		s_ctrl->bridge_intf.device_hdl = sensor_acq_dev.device_handle;
 		s_ctrl->bridge_intf.session_hdl = sensor_acq_dev.session_handle;
 
-		CAM_DBG(CAM_SENSOR, "%s Device Handle: %d",
-			s_ctrl->sensor_name, sensor_acq_dev.device_handle);
+		CAM_DBG(CAM_SENSOR, "Device Handle: %d",
+			sensor_acq_dev.device_handle);
 		if (copy_to_user(u64_to_user_ptr(cmd->handle),
 			&sensor_acq_dev,
 			sizeof(struct cam_sensor_acquire_dev))) {
@@ -911,20 +853,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 
 		rc = cam_sensor_power_up(s_ctrl);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR,
-				"Sensor Power up failed for %s sensor_id:0x%x, slave_addr:0x%x",
-				s_ctrl->sensor_name,
-				s_ctrl->sensordata->slave_info.sensor_id,
-				s_ctrl->sensordata->slave_info.sensor_slave_addr
-				);
+			CAM_ERR(CAM_SENSOR, "Sensor Power up failed");
 			goto release_mutex;
 		}
 
 		s_ctrl->sensor_state = CAM_SENSOR_ACQUIRE;
 		s_ctrl->last_flush_req = 0;
 		CAM_INFO(CAM_SENSOR,
-			"CAM_ACQUIRE_DEV Success for %s sensor_id:0x%x,sensor_slave_addr:0x%x",
-			s_ctrl->sensor_name,
+			"CAM_ACQUIRE_DEV Success, sensor_id:0x%x,sensor_slave_addr:0x%x",
 			s_ctrl->sensordata->slave_info.sensor_id,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr);
 	}
@@ -934,15 +870,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			(s_ctrl->sensor_state == CAM_SENSOR_START)) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_SENSOR,
-				"Not in right state to release %s state: %d",
-				s_ctrl->sensor_name, s_ctrl->sensor_state);
+			"Not in right state to release : %d",
+			s_ctrl->sensor_state);
 			goto release_mutex;
 		}
 
 		if (s_ctrl->bridge_intf.link_hdl != -1) {
 			CAM_ERR(CAM_SENSOR,
-				"%s Device [%d] still active on link 0x%x",
-				s_ctrl->sensor_name,
+				"Device [%d] still active on link 0x%x",
 				s_ctrl->sensor_state,
 				s_ctrl->bridge_intf.link_hdl);
 			rc = -EAGAIN;
@@ -951,12 +886,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 
 		rc = cam_sensor_power_down(s_ctrl);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR,
-				"Sensor Power Down failed for %s sensor_id: 0x%x, slave_addr:0x%x",
-				s_ctrl->sensor_name,
-				s_ctrl->sensordata->slave_info.sensor_id,
-				s_ctrl->sensordata->slave_info.sensor_slave_addr
-				);
+			CAM_ERR(CAM_SENSOR, "Sensor Power Down failed");
 			goto release_mutex;
 		}
 
@@ -964,8 +894,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		cam_sensor_release_stream_rsc(s_ctrl);
 		if (s_ctrl->bridge_intf.device_hdl == -1) {
 			CAM_ERR(CAM_SENSOR,
-				"Invalid Handles: %s link hdl: %d device hdl: %d",
-				s_ctrl->sensor_name,
+				"Invalid Handles: link hdl: %d device hdl: %d",
 				s_ctrl->bridge_intf.device_hdl,
 				s_ctrl->bridge_intf.link_hdl);
 			rc = -EINVAL;
@@ -974,16 +903,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		rc = cam_destroy_device_hdl(s_ctrl->bridge_intf.device_hdl);
 		if (rc < 0)
 			CAM_ERR(CAM_SENSOR,
-				"Failed in destroying %s device hdl",
-				s_ctrl->sensor_name);
+				"failed in destroying the device hdl");
 		s_ctrl->bridge_intf.device_hdl = -1;
 		s_ctrl->bridge_intf.link_hdl = -1;
 		s_ctrl->bridge_intf.session_hdl = -1;
 
 		s_ctrl->sensor_state = CAM_SENSOR_INIT;
 		CAM_INFO(CAM_SENSOR,
-			"CAM_RELEASE_DEV Success for %s sensor_id:0x%x, slave_addr:0x%x",
-			s_ctrl->sensor_name,
+			"CAM_RELEASE_DEV Success, sensor_id:0x%x,sensor_slave_addr:0x%x",
 			s_ctrl->sensordata->slave_info.sensor_id,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr);
 		s_ctrl->streamon_count = 0;
@@ -994,7 +921,6 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	case CAM_QUERY_CAP: {
 		struct  cam_sensor_query_cap sensor_cap;
 
-		CAM_DBG(CAM_SENSOR, "%s Sensor Queried", s_ctrl->sensor_name);
 		cam_sensor_query_cap(s_ctrl, &sensor_cap);
 		if (copy_to_user(u64_to_user_ptr(cmd->handle),
 			&sensor_cap, sizeof(struct  cam_sensor_query_cap))) {
@@ -1010,8 +936,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			(s_ctrl->sensor_state == CAM_SENSOR_START)) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_SENSOR,
-			"Not in right state to start %s state: %d",
-			s_ctrl->sensor_name,
+			"Not in right state to start : %d",
 			s_ctrl->sensor_state);
 			goto release_mutex;
 		}
@@ -1022,8 +947,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 				CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMON);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"cannot apply streamon settings for %s",
-					s_ctrl->sensor_name);
+					"cannot apply streamon settings");
 				goto release_mutex;
 			}
 		}
@@ -1037,15 +961,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			rc = s_ctrl->bridge_intf.crm_cb->notify_timer(&timer);
 			if (rc) {
 				CAM_ERR(CAM_SENSOR,
-					"%s Enable CRM SOF freeze timer failed rc: %d",
-					s_ctrl->sensor_name, rc);
+					"Enable CRM SOF freeze timer failed rc: %d",
+					rc);
 				return rc;
 			}
 		}
 
 		CAM_INFO(CAM_SENSOR,
-			"CAM_START_DEV Success for %s sensor_id:0x%x,sensor_slave_addr:0x%x",
-			s_ctrl->sensor_name,
+			"CAM_START_DEV Success, sensor_id:0x%x,sensor_slave_addr:0x%x",
 			s_ctrl->sensordata->slave_info.sensor_id,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr);
 	}
@@ -1054,8 +977,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		if (s_ctrl->sensor_state != CAM_SENSOR_START) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_SENSOR,
-			"Not in right state to stop %s state: %d",
-			s_ctrl->sensor_name, s_ctrl->sensor_state);
+			"Not in right state to stop : %d",
+			s_ctrl->sensor_state);
 			goto release_mutex;
 		}
 
@@ -1065,8 +988,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 				CAM_SENSOR_PACKET_OPCODE_SENSOR_STREAMOFF);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-				"cannot apply streamoff settings for %s",
-				s_ctrl->sensor_name);
+				"cannot apply streamoff settings");
 			}
 		}
 
@@ -1074,8 +996,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		s_ctrl->last_flush_req = 0;
 		s_ctrl->sensor_state = CAM_SENSOR_ACQUIRE;
 		CAM_INFO(CAM_SENSOR,
-			"CAM_STOP_DEV Success for %s sensor_id:0x%x,sensor_slave_addr:0x%x",
-			s_ctrl->sensor_name,
+			"CAM_STOP_DEV Success, sensor_id:0x%x,sensor_slave_addr:0x%x",
 			s_ctrl->sensordata->slave_info.sensor_id,
 			s_ctrl->sensordata->slave_info.sensor_slave_addr);
 	}
@@ -1083,8 +1004,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	case CAM_CONFIG_DEV: {
 		rc = cam_sensor_i2c_pkt_parse(s_ctrl, arg);
 		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR, "%s:Failed i2c pkt parse. rc: %d",
-				s_ctrl->sensor_name, rc);
+			CAM_ERR(CAM_SENSOR, "Failed i2c pkt parse: %d", rc);
 			goto release_mutex;
 		}
 		if (s_ctrl->i2c_data.init_settings.is_settings_valid &&
@@ -1101,8 +1021,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 				 * for sometime before reapply
 				 */
 				CAM_WARN(CAM_SENSOR,
-					"%s: Reapplying the Init settings due to cci hw reset",
-					s_ctrl->sensor_name);
+					"Reapplying the Init settings due to cci hw reset");
 				usleep_range(1000, 1010);
 				rc = cam_sensor_apply_settings(s_ctrl, 0,
 					pkt_opcode);
@@ -1111,16 +1030,15 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"%s: cannot apply init settings rc= %d",
-					s_ctrl->sensor_name, rc);
+					"cannot apply init settings rc= %d",
+					rc);
 				delete_request(&s_ctrl->i2c_data.init_settings);
 				goto release_mutex;
 			}
 			rc = delete_request(&s_ctrl->i2c_data.init_settings);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"%s: Fail in deleting the Init settings",
-					s_ctrl->sensor_name);
+					"Fail in deleting the Init settings");
 				goto release_mutex;
 			}
 		}
@@ -1134,8 +1052,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"%s: cannot apply config settings",
-					s_ctrl->sensor_name);
+					"cannot apply config settings");
 				delete_request(
 					&s_ctrl->i2c_data.config_settings);
 				goto release_mutex;
@@ -1143,8 +1060,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			rc = delete_request(&s_ctrl->i2c_data.config_settings);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"%s: Fail in deleting the config settings",
-					s_ctrl->sensor_name);
+					"Fail in deleting the config settings");
 				goto release_mutex;
 			}
 			s_ctrl->sensor_state = CAM_SENSOR_CONFIG;
@@ -1155,8 +1071,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 				&s_ctrl->i2c_data.read_settings,
 				&s_ctrl->io_master_info);
 			if (rc < 0) {
-				CAM_ERR(CAM_SENSOR, "%s: cannot read data: %d",
-					s_ctrl->sensor_name, rc);
+				CAM_ERR(CAM_SENSOR, "cannot read data: %d", rc);
 				delete_request(&s_ctrl->i2c_data.read_settings);
 				goto release_mutex;
 			}
@@ -1164,16 +1079,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 				&s_ctrl->i2c_data.read_settings);
 			if (rc < 0) {
 				CAM_ERR(CAM_SENSOR,
-					"%s: Fail in deleting the read settings",
-					s_ctrl->sensor_name);
+					"Fail in deleting the read settings");
 				goto release_mutex;
 			}
 		}
 	}
 		break;
 	default:
-		CAM_ERR(CAM_SENSOR, "%s: Invalid Opcode: %d",
-			s_ctrl->sensor_name, cmd->op_code);
+		CAM_ERR(CAM_SENSOR, "Invalid Opcode: %d", cmd->op_code);
 		rc = -EINVAL;
 		goto release_mutex;
 	}
@@ -1292,23 +1205,9 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 		}
 	}
 
-	if (s_ctrl->is_aon_user) {
-		CAM_DBG(CAM_SENSOR,
-			"Setup for Main Camera with csiphy index: %d",
-			s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-		rc = cam_sensor_util_aon_ops(true,
-			s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-		if (rc) {
-			CAM_WARN(CAM_SENSOR,
-				"Main camera access opertion is not successful rc: %d",
-				rc);
-			return rc;
-		}
-	}
-
 	rc = cam_sensor_core_power_up(power_info, soc_info);
 	if (rc < 0) {
-		CAM_ERR(CAM_SENSOR, "core power up failed:%d", rc);
+		CAM_ERR(CAM_SENSOR, "power up the core is failed:%d", rc);
 		return rc;
 	}
 
@@ -1342,15 +1241,12 @@ int cam_sensor_power_down(struct cam_sensor_ctrl_t *s_ctrl)
 	soc_info = &s_ctrl->soc_info;
 
 	if (!power_info) {
-		CAM_ERR(CAM_SENSOR, "failed: %s power_info %pK",
-			s_ctrl->sensor_name, power_info);
+		CAM_ERR(CAM_SENSOR, "failed: power_info %pK", power_info);
 		return -EINVAL;
 	}
-
 	rc = cam_sensor_util_power_down(power_info, soc_info);
 	if (rc < 0) {
-		CAM_ERR(CAM_SENSOR, "%s core power down failed:%d",
-			s_ctrl->sensor_name, rc);
+		CAM_ERR(CAM_SENSOR, "power down the core is failed:%d", rc);
 		return rc;
 	}
 
@@ -1359,23 +1255,8 @@ int cam_sensor_power_down(struct cam_sensor_ctrl_t *s_ctrl)
 			s_ctrl->bob_reg_index, false);
 		if (rc) {
 			CAM_WARN(CAM_SENSOR,
-				"%s BoB PWM setup failed rc: %d",
-				s_ctrl->sensor_name, rc);
+				"BoB PWM setup failed rc: %d", rc);
 			rc = 0;
-		}
-	}
-
-	if (s_ctrl->is_aon_user) {
-		CAM_DBG(CAM_SENSOR,
-			"Setup for AON FW with csiphy index: %d",
-			s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-		rc = cam_sensor_util_aon_ops(false,
-			s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-		if (rc) {
-			CAM_WARN(CAM_SENSOR,
-				"AON FW access opertion is not successful rc: %d",
-				rc);
-			return rc;
 		}
 	}
 
@@ -1413,7 +1294,6 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl,
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_UPDATE:
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_FRAME_SKIP_UPDATE:
 		case CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE:
-		case CAM_SENSOR_PACKET_OPCODE_SENSOR_PROBE_V2:
 		default:
 			return 0;
 		}
@@ -1524,7 +1404,7 @@ int32_t cam_sensor_apply_request(struct cam_req_mgr_apply_request *apply)
 
 	CAM_DBG(CAM_REQ, " Sensor[%d] update req id: %lld",
 		s_ctrl->soc_info.index, apply->request_id);
-	trace_cam_apply_req("Sensor", s_ctrl->soc_info.index, apply->request_id, apply->link_hdl);
+	trace_cam_apply_req("Sensor", apply->request_id);
 	mutex_lock(&(s_ctrl->cam_sensor_mutex));
 	rc = cam_sensor_apply_settings(s_ctrl, apply->request_id,
 		opcode);

@@ -5,7 +5,7 @@
 #ifndef _CAM_REQ_MGR_CORE_H_
 #define _CAM_REQ_MGR_CORE_H_
 
-#include <linux/spinlock_types.h>
+#include <linux/spinlock.h>
 #include "cam_req_mgr_interface.h"
 #include "cam_req_mgr_core_defs.h"
 #include "cam_req_mgr_timer.h"
@@ -115,7 +115,7 @@ enum crm_req_state {
  * NO_REQ     : empty slot
  * REQ_ADDED  : new entry in slot
  * REQ_PENDING    : waiting for next trigger to apply
- * REQ_READY      : req has ready
+ * REQ_READY      : req is ready
  * REQ_APPLIED    : req is sent to all devices
  * INVALID    : invalid state
  */

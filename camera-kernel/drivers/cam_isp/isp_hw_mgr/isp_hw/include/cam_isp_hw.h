@@ -18,14 +18,6 @@
 #define CAM_ISP_HW_DUMP_TAG_MAX_LEN 32
 /* Max isp hw pid values number */
 #define CAM_ISP_HW_MAX_PID_VAL      4
-/* Maximum number of output ports that map to an architecture specific input path */
-#define CAM_ISP_HW_PATH_PORT_MAP_MAX    3
-
-/*
- * MAX len of ISP Resource Name
- */
-#define CAM_ISP_RES_NAME_LEN      16
-
 /*
  * struct cam_isp_timestamp:
  *
@@ -34,8 +26,8 @@
  * @ticks:              Qtimer ticks
  */
 struct cam_isp_timestamp {
-	struct timespec64       mono_time;
-	struct timespec64       vt_time;
+	struct timeval          mono_time;
+	struct timeval          vt_time;
 	uint64_t                ticks;
 };
 
@@ -143,23 +135,9 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_CSID_CHANGE_HALT_MODE,
 	CAM_ISP_HW_CMD_SET_SFE_DEBUG_CFG,
 	CAM_ISP_HW_CMD_QUERY_BUS_CAP,
-	CAM_IFE_CSID_CMD_GET_TIME_STAMP,
-	CAM_IFE_CSID_SET_CSID_DEBUG,
-	CAM_IFE_CSID_SOF_IRQ_DEBUG,
-	CAM_IFE_CSID_LOG_ACQUIRE_DATA,
-	CAM_IFE_CSID_TOP_CONFIG,
-	CAM_IFE_CSID_PROGRAM_OFFLINE_CMD,
-	CAM_IFE_CSID_SET_DUAL_SYNC_CONFIG,
-	CAM_ISP_HW_CMD_CSID_MUP_UPDATE,
-	CAM_ISP_HW_CMD_CSID_DISCARD_INIT_FRAMES,
-	CAM_ISP_HW_CMD_BUF_UPDATE,
-	CAM_ISP_HW_CMD_BUF_UPDATE_RM,
-	CAM_ISP_HW_NOTIFY_OVERFLOW,
-	CAM_ISP_HW_CMD_IS_PDAF_RDI2_MUX_EN,
-	CAM_ISP_HW_CMD_GET_PATH_PORT_MAP,
-	CAM_ISP_HW_CMD_IFE_BUS_DEBUG_CFG,
-	CAM_ISP_HW_SFE_SYS_CACHE_WM_CONFIG,
-	CAM_ISP_HW_SFE_SYS_CACHE_RM_CONFIG,
+	CAM_ISP_HW_CMD_GET_CLOCK_RATE,
+	CAM_ISP_HW_CMD_DYNAMIC_CLOCK_UPDATE,
+	CAM_ISP_HW_DUMP_HW_SRC_CLK_RATE,
 	CAM_ISP_HW_CMD_MAX,
 };
 
@@ -189,7 +167,6 @@ enum cam_isp_hw_cmd_type {
  *                                specific to the resource
  * @top_half_handler:             Top Half handler function
  * @bottom_half_handler:          Bottom Half handler function
- * @res_name:                     Name of resource
  */
 struct cam_isp_resource_node {
 	enum cam_isp_resource_type     res_type;
@@ -213,7 +190,6 @@ struct cam_isp_resource_node {
 		uint32_t cmd_type, void *cmd_args, uint32_t arg_size);
 	CAM_IRQ_HANDLER_TOP_HALF       top_half_handler;
 	CAM_IRQ_HANDLER_BOTTOM_HALF    bottom_half_handler;
-	uint8_t                        res_name[CAM_ISP_RES_NAME_LEN];
 };
 
 /*
@@ -240,9 +216,7 @@ struct cam_isp_blanking_config {
  * @hw_idx:         IFE hw index
  * @err_type:       Error type if any
  * @reg_val:        Any critical register value captured during irq handling
- * @hw_type:        Hw Type sending the event
- * @in_core_type:   Input core type if CSID error evt
- *
+ * @evt_param       Specific info about frame
  */
 struct cam_isp_hw_event_info {
 	enum cam_isp_resource_type     res_type;
@@ -250,8 +224,7 @@ struct cam_isp_hw_event_info {
 	uint32_t                       hw_idx;
 	uint32_t                       err_type;
 	uint32_t                       reg_val;
-	uint32_t                       hw_type;
-	uint32_t                       in_core_type;
+	uint32_t                       evt_param;
 };
 
 /*
@@ -319,17 +292,13 @@ struct cam_isp_hw_get_res_for_mid {
 /*
  * struct cam_isp_hw_get_cmd_update:
  *
- * @Brief:          Get cmd buffer update for different CMD types
+ * @Brief:         Get cmd buffer update for different CMD types
  *
  * @res:             Resource node
  * @cmd_type:        Command type for which to get update
- * @cdm_id  :        CDM id
- * @cmd:             Command buffer information
- * @res:             Resource node
- * @cmd_type:        Command type for which to get update
+ * @cdm_id:          CDM id
  * @cmd:             Command buffer information
  * @use_scratch_cfg: To indicate if it's scratch buffer config
- * @trigger_cdm_en:  Flag to indicate if cdm is trigger
  *
  */
 struct cam_isp_hw_get_cmd_update {
@@ -419,28 +388,13 @@ struct cam_isp_hw_intf_data {
  *
  * @Brief:         ISP hw bus capabilities
  *
- * @support_consumed_addr:  Indicate whether HW has last consumed addr reg
- * @max_out_res_type:       Maximum value of out resource type supported by hw
+ * @support_consumed_addr:   Indicate whether HW has last consumed addr reg
+ * @max_vfe_out_res_type:    Maximum value of out resource type supported by hw
  *
  */
 struct cam_isp_hw_bus_cap {
 	bool                    support_consumed_addr;
-	uint32_t                max_out_res_type;
-};
-
-/**
- * struct cam_isp_hw_path_port_map:
- *
- * @Brief:         ISP hw bus capabilities
- *
- * @num_entries:  Number of entries
- * @entry:        Each row is an entry with the following structure:
- *                col #1: VFE IN path type
- *                col #2: ISP OUT resource type
- */
-struct cam_isp_hw_path_port_map {
-	uint32_t                num_entries;
-	uint32_t                entry[CAM_ISP_HW_PATH_PORT_MAP_MAX][2];
+	uint32_t                max_vfe_out_res_type;
 };
 
 #endif /* _CAM_ISP_HW_H_ */

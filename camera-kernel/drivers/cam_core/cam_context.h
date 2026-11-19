@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_CONTEXT_H_
 #define _CAM_CONTEXT_H_
 
 #include <linux/mutex.h>
-#include <linux/spinlock_types.h>
+#include <linux/spinlock.h>
 #include <linux/kref.h>
 #include "cam_req_mgr_interface.h"
 #include "cam_hw_mgr_intf.h"
@@ -60,7 +60,6 @@ enum cam_context_state {
  * @num_out_map_entries:   Number of out map entries
  * @num_in_acked:          Number of in fence acked
  * @num_out_acked:         Number of out fence acked
- * @index:                 Index of request in the list
  * @flushed:               Request is flushed
  * @ctx:                   The context to which this request belongs
  * @pf_data                page fault debug data
@@ -71,15 +70,14 @@ struct cam_ctx_request {
 	uint32_t                       status;
 	uint64_t                       request_id;
 	void                          *req_priv;
-	struct cam_hw_update_entry    *hw_update_entries;
+	struct cam_hw_update_entry     hw_update_entries[CAM_CTX_CFG_MAX];
 	uint32_t                       num_hw_update_entries;
-	struct cam_hw_fence_map_entry *in_map_entries;
+	struct cam_hw_fence_map_entry  in_map_entries[CAM_CTX_CFG_MAX];
 	uint32_t                       num_in_map_entries;
-	struct cam_hw_fence_map_entry *out_map_entries;
+	struct cam_hw_fence_map_entry  out_map_entries[CAM_CTX_CFG_MAX];
 	uint32_t                       num_out_map_entries;
 	atomic_t                       num_in_acked;
 	uint32_t                       num_out_acked;
-	uint32_t                       index;
 	int                            flushed;
 	struct cam_context            *ctx;
 	struct cam_hw_mgr_dump_pf_data pf_data;
@@ -160,14 +158,17 @@ struct cam_ctx_crm_ops {
  * @pagefault_ops:         Function to be called on page fault
  * @dumpinfo_ops:          Function to be invoked for dumping any
  *                         context info
+ * @msg_cb_ops:            Function to be called on any message from
+ *                         other subdev notifications
  *
  */
 struct cam_ctx_ops {
-	struct cam_ctx_ioctl_ops     ioctl_ops;
-	struct cam_ctx_crm_ops       crm_ops;
-	cam_hw_event_cb_func         irq_ops;
-	cam_hw_pagefault_cb_func     pagefault_ops;
-	cam_ctx_info_dump_cb_func    dumpinfo_ops;
+	struct cam_ctx_ioctl_ops      ioctl_ops;
+	struct cam_ctx_crm_ops        crm_ops;
+	cam_hw_event_cb_func          irq_ops;
+	cam_hw_pagefault_cb_func      pagefault_ops;
+	cam_ctx_info_dump_cb_func     dumpinfo_ops;
+	cam_ctx_message_cb_func       msg_cb_ops;
 };
 
 /**
@@ -196,19 +197,10 @@ struct cam_ctx_ops {
  * @state_machine:         Top level state machine
  * @ctx_priv:              Private context pointer
  * @ctxt_to_hw_map:        Context to hardware mapping pointer
- * @hw_mgr_ctx_id:         Hw Mgr context id returned from hw mgr
- * @ctx_id_string:         Context id string constructed with dev type,
- *                         ctx id, hw mgr ctx id
  * @refcount:              Context object refcount
  * @node:                  The main node to which this context belongs
  * @sync_mutex:            mutex to sync with sync cb thread
  * @last_flush_req:        Last request to flush
- * @max_hw_update_entries: Max hw update entries
- * @max_in_map_entries:    Max in map entries
- * @max_out_map_entries:   Max out in map entries
- * @hw_updater_entry:      Hw update entry
- * @in_map_entries:        In map update entry
- * @out_map_entries:       Out map entry
  *
  */
 struct cam_context {
@@ -223,37 +215,28 @@ struct cam_context {
 	struct mutex                 ctx_mutex;
 	spinlock_t                   lock;
 
-	struct list_head               active_req_list;
-	struct list_head               pending_req_list;
-	struct list_head               wait_req_list;
-	struct list_head               free_req_list;
-	struct cam_ctx_request        *req_list;
-	uint32_t                       req_size;
+	struct list_head             active_req_list;
+	struct list_head             pending_req_list;
+	struct list_head             wait_req_list;
+	struct list_head             free_req_list;
+	struct cam_ctx_request      *req_list;
+	uint32_t                     req_size;
 
-	struct cam_hw_mgr_intf        *hw_mgr_intf;
-	struct cam_req_mgr_crm_cb     *ctx_crm_intf;
-	struct cam_req_mgr_kmd_ops    *crm_ctx_intf;
-	cam_hw_event_cb_func           irq_cb_intf;
+	struct cam_hw_mgr_intf      *hw_mgr_intf;
+	struct cam_req_mgr_crm_cb   *ctx_crm_intf;
+	struct cam_req_mgr_kmd_ops  *crm_ctx_intf;
+	cam_hw_event_cb_func         irq_cb_intf;
 
-	enum cam_context_state         state;
-	struct cam_ctx_ops            *state_machine;
+	enum cam_context_state       state;
+	struct cam_ctx_ops          *state_machine;
 
-	void                          *ctx_priv;
-	void                          *ctxt_to_hw_map;
-	uint32_t                       hw_mgr_ctx_id;
-	char                           ctx_id_string[128];
+	void                        *ctx_priv;
+	void                        *ctxt_to_hw_map;
 
-	struct kref                    refcount;
-	void                          *node;
-	struct mutex                   sync_mutex;
-	uint32_t                       last_flush_req;
-	uint32_t                       max_hw_update_entries;
-	uint32_t                       max_in_map_entries;
-	uint32_t                       max_out_map_entries;
-	struct cam_hw_update_entry    *hw_update_entry;
-	struct cam_hw_fence_map_entry *in_map_entries;
-	struct cam_hw_fence_map_entry *out_map_entries;
-
+	struct kref                  refcount;
+	void                        *node;
+	struct mutex                 sync_mutex;
+	uint32_t                     last_flush_req;
 };
 
 /**
@@ -386,6 +369,19 @@ int cam_context_handle_crm_dump_req(struct cam_context *ctx,
  */
 int cam_context_dump_pf_info(struct cam_context *ctx,
 	struct cam_smmu_pf_info *pf_info);
+
+/**
+ * cam_context_handle_message()
+ *
+ * @brief:        Handle message callback command
+ *
+ * @ctx:          Object pointer for cam_context
+ * @msg_type:     message type sent from other subdev
+ * @data:         data from other subdev
+ *
+ */
+int cam_context_handle_message(struct cam_context *ctx,
+	uint32_t msg_type, uint32_t *data);
 
 /**
  * cam_context_handle_acquire_dev()

@@ -5,14 +5,13 @@
 
 #include <linux/dma-mapping.h>
 #include <linux/of_address.h>
-#include <linux/slab.h>
 
 #include "cam_compat.h"
 #include "cam_debug_util.h"
 #include "cam_cpas_api.h"
 #include "camera_main.h"
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
 int cam_reserve_icp_fw(struct cam_fw_alloc_info *icp_fw, size_t fw_length)
 {
 	int rc = 0;
@@ -190,18 +189,6 @@ static int camera_platform_compare_dev(struct device *dev, void *data)
 }
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-void cam_free_clear(const void * ptr)
-{
-	kfree_sensitive(ptr);
-}
-#else
-void cam_free_clear(const void * ptr)
-{
-	kzfree(ptr);
-}
-#endif
-
 /* Callback to compare device from match list before adding as component */
 static inline int camera_component_compare_dev(struct device *dev, void *data)
 {
@@ -223,7 +210,7 @@ int camera_component_match_add_drivers(struct device *master_dev,
 	}
 
 	for (i = 0; i < ARRAY_SIZE(cam_component_drivers); i++) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
 		struct device_driver const *drv =
 			&cam_component_drivers[i]->driver;
 		const void *drv_ptr = (const void *)drv;
@@ -247,38 +234,3 @@ int camera_component_match_add_drivers(struct device *master_dev,
 end:
 	return rc;
 }
-
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
-#include <linux/qcom-iommu-util.h>
-void cam_check_iommu_faults(struct iommu_domain *domain,
-	struct cam_smmu_pf_info *pf_info)
-{
-	struct qcom_iommu_fault_ids fault_ids = {0, 0, 0};
-
-	if (qcom_iommu_get_fault_ids(domain, &fault_ids))
-		CAM_ERR(CAM_SMMU, "Cannot get smmu fault ids");
-	else
-		CAM_ERR(CAM_SMMU, "smmu fault ids bid:%d pid:%d mid:%d",
-			fault_ids.bid, fault_ids.pid, fault_ids.mid);
-
-	pf_info->bid = fault_ids.bid;
-	pf_info->pid = fault_ids.pid;
-	pf_info->mid = fault_ids.mid;
-}
-#else
-void cam_check_iommu_faults(struct iommu_domain *domain,
-	struct cam_smmu_pf_info *pf_info)
-{
-	struct iommu_fault_ids fault_ids = {0, 0, 0};
-
-	if (iommu_get_fault_ids(domain, &fault_ids))
-		CAM_ERR(CAM_SMMU, "Error: Can not get smmu fault ids");
-
-	CAM_ERR(CAM_SMMU, "smmu fault ids bid:%d pid:%d mid:%d",
-		fault_ids.bid, fault_ids.pid, fault_ids.mid);
-
-	pf_info->bid = fault_ids.bid;
-	pf_info->pid = fault_ids.pid;
-	pf_info->mid = fault_ids.mid;
-}
-#endif

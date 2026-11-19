@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_TOP_TPG_CORE_H_
@@ -14,7 +14,6 @@
 #define CAM_TOP_TPG_VERSION_2             0x10000002
 #define CAM_TOP_TPG_VERSION_3             0x20000000
 
-#define CAM_TPG_LFSR_SEED                 0x12345678
 
 enum cam_top_tpg_encode_format {
 	CAM_TOP_TPG_ENCODE_FORMAT_RAW6,
@@ -72,16 +71,17 @@ struct cam_top_tpg_dt_cfg {
 
 /**
  * struct cam_top_tpg_cfg- tpg congiguration
- * @pix_pattern :     pixel pattern output of the tpg
- * @phy_sel :         phy selection 0:dphy or 1:cphy
- * @num_active_lanes  Number of active lines
- * @vc_num:           Virtual channel number
- * @h_blank_count:    horizontal blanking count value
- * @v_blank_count:    vertical blanking count value
- * @num_active_dts:   number of active dts need to configure
- * @num_frames:       number of output frames
- * @qcfa_en:          enable qcfa in color bar cfg
- * @dt_cfg:           dt configuration values
+ * @pix_pattern :    pixel pattern output of the tpg
+ * @phy_sel :        phy selection 0:dphy or 1:cphy
+ * @num_active_lanes Number of active lines
+ * @vc_num:          Virtual channel number
+ * @h_blank_count:   horizontal blanking count value
+ * @h_blank_count:   vertical blanking count value
+ * @vbi_cnt:         vbi count
+ * @num_active_dts:  number of active dts need to configure
+ * @num_frames:      number of output frames
+ * @qcfa_en:         enable qcfa in color bar cfg
+ * @dt_cfg:          dt configuration values
  *
  */
 struct cam_top_tpg_cfg {
@@ -91,52 +91,12 @@ struct cam_top_tpg_cfg {
 	uint32_t                        vc_num[4];
 	uint32_t                        v_blank_count;
 	uint32_t                        h_blank_count;
+	uint32_t                        vbi_cnt;
 	uint32_t                        num_active_dts;
 	uint32_t                        num_frames;
 	uint32_t                        vc_dt_pattern_id;
 	uint32_t                        qcfa_en;
 	struct cam_top_tpg_dt_cfg       dt_cfg[4];
-};
-
-/**
- * struct cam_top_tpg_vc_dt_info- VC DT information for tpg HW
- *
- * @vc_num           : Virtual channel number
- * @h_blank_count    : Horizontal blanking count value
- * @h_blank_count    : Vertical blanking count value
- * @num_frames       : Number of output frames
- * @pix_pattern      : Pixel pattern output of the tpg
- * @qcfa_en          : Enable qcfa in color bar cfg
- * @num_active_dts   : Number of active dts need to configure
- * @dt_cfg           : Dt configuration values
- */
-struct cam_top_tpg_vc_dt_info {
-	uint32_t                        vc_num;
-	uint32_t                        v_blank_count;
-	uint32_t                        h_blank_count;
-	uint32_t                        num_frames;
-	uint32_t                        pix_pattern;
-	uint32_t                        qcfa_en;
-	uint32_t                        num_active_dts;
-	struct cam_top_tpg_dt_cfg       dt_cfg[CAM_TOP_TPG_MAX_SUPPORTED_DT];
-};
-
-/**
- * struct cam_top_tpg_cfg_v2- tpg congiguration
- * @phy_sel          : phy selection 0:dphy or 1:cphy
- * @num_active_lanes : Number of active lines
- * @num_active_vcs   : number of currently configured vcs in tpg hw
- * @throttle_pattern : Define bubble pattern in throttler
- * @vc_dt            : VC DT information that the TPG HW holds
- *
- */
-struct cam_top_tpg_cfg_v2 {
-	uint32_t                       phy_sel;
-	uint32_t                       num_active_lanes;
-	uint32_t                       vc_dt_pattern_id;
-	uint32_t                       num_active_vcs;
-	uint32_t                       throttle_pattern;
-	struct cam_top_tpg_vc_dt_info  vc_dt[CAM_TOP_TPG_MAX_SUPPORTED_VC];
 };
 
 /**
@@ -162,27 +122,11 @@ struct cam_top_tpg_hw {
 	struct completion                tpg_complete;
 };
 
-/**
- * struct cam_top_tpg_debugfs- debugfs structure for TPG
- *
- * @root:                  A pointer to a root directory for debugfs
- * @enable_vcdt_dump:      A flag to indicate if the VCDT dump is enabled
- *
- */
-struct cam_top_tpg_debugfs {
-	struct dentry *root;
-	bool enable_vcdt_dump;
-};
-
-int cam_top_tpg_debug_register(void);
-const struct cam_top_tpg_debugfs* cam_top_tpg_get_debugfs(void);
-
 int cam_top_tpg_get_format(uint32_t    in_format, uint32_t *tpg_encode_format);
 
 int cam_top_tpg_probe_init(struct cam_hw_intf *tpg_hw_intf,
 	uint32_t tpg_idx);
 
 int cam_top_tpg_deinit(struct cam_top_tpg_hw *top_tpg_hw);
-int cam_top_tpg_set_phy_clock(struct cam_top_tpg_hw *csid_hw, void *cmd_args);
 
 #endif /* _CAM_TOP_TPG_CORE_H_ */

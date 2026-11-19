@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_ISP_HW_MGR_H_
@@ -11,7 +11,7 @@
 #include "cam_tasklet_util.h"
 #include "cam_isp_hw.h"
 
-#define CAM_ISP_HW_NUM_MAX                       8
+#define CAM_ISP_HW_NUM_MAX                       7
 
 /**
  * struct cam_isp_hw_mgr_ctx - common acquired context for managers
@@ -25,7 +25,7 @@
  */
 struct cam_isp_hw_mgr_ctx {
 	void                           *tasklet_info;
-	cam_hw_event_cb_func            event_cb;
+	cam_hw_event_cb_func            event_cb[CAM_ISP_HW_EVENT_MAX];
 	void                           *cb_priv;
 };
 
@@ -85,12 +85,10 @@ struct cam_isp_hw_mgr_res {
  *
  * @idx:                 Base resource index
  * @split_id:            Split info for the base resource
- * @hw_type:             HW type [IFE/SFE/..] for the base resource
  *
  */
 struct cam_isp_ctx_base_info {
 	uint32_t                       idx;
 	enum cam_isp_hw_split_id       split_id;
-	enum cam_isp_hw_type           hw_type;
 };
 #endif /* _CAM_ISP_HW_MGR_H_ */

@@ -5,7 +5,7 @@
 
 #include <linux/module.h>
 
-#include <dt-bindings/msm-camera.h>
+#include <dt-bindings/msm/msm-camera.h>
 
 #include "cam_compat.h"
 #include "cam_csiphy_core.h"
@@ -16,6 +16,7 @@
 #include "cam_mem_mgr.h"
 #include "cam_cpas_api.h"
 #include "cam_compat.h"
+#include "cam_subdev.h"
 
 #define SCM_SVC_CAMERASS 0x18
 #define SECURE_SYSCALL_ID 0x6
@@ -43,8 +44,6 @@ module_param(csiphy_dump, int, 0644);
 struct g_csiphy_data {
 	void __iomem *base_address;
 	uint8_t is_3phase;
-	uint32_t cpas_handle;
-	struct cam_csiphy_aon_sel_params_t *aon_sel_param;
 };
 
 static struct g_csiphy_data g_phy_data[MAX_CSIPHY] = {{0, 0}};
@@ -98,77 +97,6 @@ void cam_csiphy_query_cap(struct csiphy_device *csiphy_dev,
 	csiphy_cap->clk_lane = csiphy_dev->clk_lane;
 }
 
-int cam_csiphy_print_status_reg(struct csiphy_device *csiphy_dev)
-{
-	struct cam_hw_soc_info *soc_info;
-	void __iomem *phybase = NULL;
-	void __iomem *lane0_offset = 0;
-	void __iomem *lane1_offset = 0;
-	void __iomem *lane2_offset = 0;
-	void __iomem *lane3_offset = 0;
-	struct csiphy_reg_parms_t *csiphy_reg;
-	struct cam_cphy_dphy_status_reg_params_t *status_regs;
-	int i = 0;
-
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "Null csiphy_dev");
-		return -EINVAL;
-	}
-
-	soc_info = &csiphy_dev->soc_info;
-	if (!soc_info) {
-		CAM_ERR(CAM_CSIPHY, "Null soc_info");
-		return -EINVAL;
-	}
-
-	csiphy_reg = &csiphy_dev->ctrl_reg->csiphy_reg;
-	status_regs = csiphy_reg->status_reg_params;
-	phybase = soc_info->reg_map[0].mem_base;
-
-	if (!status_regs) {
-		CAM_ERR(CAM_CSIPHY, "2ph/3ph status offset not set");
-		return -EINVAL;
-	}
-
-	if (g_phy_data[soc_info->index].is_3phase) {
-		CAM_INFO(CAM_CSIPHY, "Dumping 3ph status regs");
-		lane0_offset = phybase + status_regs->csiphy_3ph_status0_offset;
-		lane1_offset =
-			lane0_offset + csiphy_reg->size_offset_betn_lanes;
-		lane2_offset =
-			lane1_offset + csiphy_reg->size_offset_betn_lanes;
-
-		for (i = 0; i < status_regs->csiphy_3ph_status_size; i++) {
-			CAM_INFO(CAM_CSIPHY,
-				"PHY: %d, Status%u. Ln0: 0x%x, Ln1: 0x%x, Ln2: 0x%x",
-				soc_info->index, i,
-				cam_io_r(lane0_offset + (i * 4)),
-				cam_io_r(lane1_offset + (i * 4)),
-				cam_io_r(lane2_offset + (i * 4)));
-		}
-	} else {
-		CAM_INFO(CAM_CSIPHY, "Dumping 2ph status regs");
-		lane0_offset = phybase + status_regs->csiphy_2ph_status0_offset;
-		lane1_offset =
-			lane0_offset + csiphy_reg->size_offset_betn_lanes;
-		lane2_offset =
-			lane1_offset + csiphy_reg->size_offset_betn_lanes;
-		lane3_offset =
-			lane2_offset + csiphy_reg->size_offset_betn_lanes;
-
-		for (i = 0; i < status_regs->csiphy_2ph_status_size; i++) {
-			CAM_INFO(CAM_CSIPHY,
-				"PHY: %d, Status%u. Ln0: 0x%x, Ln1: 0x%x, Ln2: 0x%x, Ln3: 0x%x",
-				soc_info->index, i,
-				cam_io_r(lane0_offset + (i * 4)),
-				cam_io_r(lane1_offset + (i * 4)),
-				cam_io_r(lane2_offset + (i * 4)),
-				cam_io_r(lane3_offset + (i * 4)));
-		}
-	}
-	return 0;
-}
-
 void cam_csiphy_reset(struct csiphy_device *csiphy_dev)
 {
 	int32_t  i;
@@ -189,11 +117,6 @@ void cam_csiphy_reset(struct csiphy_device *csiphy_dev)
 			csiphy_dev->ctrl_reg->csiphy_reset_reg[i].delay,
 			csiphy_dev->ctrl_reg->csiphy_reset_reg[i].delay
 			+ 5);
-	}
-
-	if (csiphy_dev->en_status_reg_dump) {
-		CAM_INFO(CAM_CSIPHY, "Status Reg Dump after phy reset");
-		cam_csiphy_print_status_reg(csiphy_dev);
 	}
 }
 
@@ -319,7 +242,6 @@ static int cam_csiphy_get_lane_enable(
 	uint32_t lane_select = 0;
 
 	if (csiphy->csiphy_info[index].csiphy_3phase) {
-		CAM_DBG(CAM_CSIPHY, "LaneEnable for CPHY");
 		switch (lane_assign & 0xF) {
 		case 0x0:
 			lane_select |= CPHY_LANE_0;
@@ -338,7 +260,6 @@ static int cam_csiphy_get_lane_enable(
 			return -EINVAL;
 		}
 	} else {
-		CAM_DBG(CAM_CSIPHY, "LaneEnable for DPHY");
 		switch (lane_assign & 0xF) {
 		case 0x0:
 			lane_select |= DPHY_LANE_0;
@@ -375,8 +296,8 @@ static int cam_csiphy_get_lane_enable(
 		}
 	}
 
+	CAM_DBG(CAM_CSIPHY, "Lane_enable: 0x%x", lane_enable);
 	*lane_enable = lane_select;
-	CAM_DBG(CAM_CSIPHY, "Lane_select: 0x%x", lane_select);
 
 	return 0;
 }
@@ -572,25 +493,15 @@ reset_settings:
 
 void cam_csiphy_cphy_irq_config(struct csiphy_device *csiphy_dev)
 {
-	int32_t                        i;
-	struct csiphy_reg_t           *csiphy_irq_reg;
-	uint32_t num_of_irq_status_regs = 0;
-
+	int32_t i;
 	void __iomem *csiphybase =
 		csiphy_dev->soc_info.reg_map[0].mem_base;
 
-	num_of_irq_status_regs =
-		csiphy_dev->ctrl_reg->csiphy_reg.csiphy_interrupt_status_size;
-
-	for (i = 0; i < num_of_irq_status_regs; i++) {
-		csiphy_irq_reg = &csiphy_dev->ctrl_reg->csiphy_irq_reg[i];
-		cam_io_w_mb(csiphy_irq_reg->reg_data,
-			csiphybase + csiphy_irq_reg->reg_addr);
-
-		if (csiphy_irq_reg->delay)
-			usleep_range(csiphy_irq_reg->delay,
-				csiphy_irq_reg->delay + 5);
-	}
+	for (i = 0; i < csiphy_dev->num_irq_registers; i++)
+		cam_io_w_mb(
+			csiphy_dev->ctrl_reg->csiphy_irq_reg[i].reg_data,
+			csiphybase +
+			csiphy_dev->ctrl_reg->csiphy_irq_reg[i].reg_addr);
 }
 
 void cam_csiphy_cphy_irq_disable(struct csiphy_device *csiphy_dev)
@@ -598,12 +509,8 @@ void cam_csiphy_cphy_irq_disable(struct csiphy_device *csiphy_dev)
 	int32_t i;
 	void __iomem *csiphybase =
 		csiphy_dev->soc_info.reg_map[0].mem_base;
-	uint32_t num_of_irq_status_regs = 0;
 
-	num_of_irq_status_regs =
-		csiphy_dev->ctrl_reg->csiphy_reg.csiphy_interrupt_status_size;
-
-	for (i = 0; i < num_of_irq_status_regs; i++)
+	for (i = 0; i < csiphy_dev->num_irq_registers; i++)
 		cam_io_w_mb(0x0, csiphybase +
 			csiphy_dev->ctrl_reg->csiphy_irq_reg[i].reg_addr);
 }
@@ -627,8 +534,10 @@ irqreturn_t cam_csiphy_irq(int irq_num, void *data)
 
 	if (csiphy_dev->enable_irq_dump) {
 		cam_csiphy_status_dmp(csiphy_dev);
-		cam_io_w_mb(0x1, base + csiphy_reg->mipi_csiphy_glbl_irq_cmd_addr);
-		cam_io_w_mb(0x0, base + csiphy_reg->mipi_csiphy_glbl_irq_cmd_addr);
+		cam_io_w_mb(0x1,
+			base + csiphy_reg->mipi_csiphy_glbl_irq_cmd_addr);
+		cam_io_w_mb(0x0,
+			base + csiphy_reg->mipi_csiphy_glbl_irq_cmd_addr);
 	}
 
 	return IRQ_HANDLED;
@@ -685,15 +594,12 @@ static int cam_csiphy_cphy_data_rate_config(
 	uint8_t  skew_cal_enable = 0;
 	int32_t  delay = 0;
 
-	if ((csiphy_device == NULL) || (csiphy_device->ctrl_reg == NULL)) {
-		CAM_ERR(CAM_CSIPHY, "Device is NULL");
-		return -EINVAL;
-	}
-
-	if (csiphy_device->ctrl_reg->data_rates_settings_table == NULL) {
+	if ((csiphy_device == NULL) ||
+		(csiphy_device->ctrl_reg == NULL) ||
+		(csiphy_device->ctrl_reg->data_rates_settings_table == NULL)) {
 		CAM_DBG(CAM_CSIPHY,
-			"Data rate specific register table not available");
-		return 0;
+			"Data rate specific register table not found");
+		return -EINVAL;
 	}
 
 	phy_data_rate = csiphy_device->csiphy_info[idx].data_rate;
@@ -829,6 +735,7 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev,
 		"Index: %d: expected dev_hdl: 0x%x : derived dev_hdl: 0x%x",
 		index, dev_handle,
 		csiphy_dev->csiphy_info[index].hdl_data.device_hdl);
+	csiphy_dev->num_irq_registers = 11;
 
 	if (csiphy_dev->csiphy_info[index].csiphy_3phase)
 		is_3phase = true;
@@ -1005,7 +912,6 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev,
 void cam_csiphy_shutdown(struct csiphy_device *csiphy_dev)
 {
 	struct cam_hw_soc_info *soc_info;
-	struct csiphy_reg_parms_t *csiphy_reg;
 	int32_t i = 0;
 
 	if (csiphy_dev->csiphy_state == CAM_CSIPHY_INIT)
@@ -1020,8 +926,6 @@ void cam_csiphy_shutdown(struct csiphy_device *csiphy_dev)
 		csiphy_dev->acquire_count =
 			CSIPHY_MAX_INSTANCES_PER_PHY;
 	}
-
-	csiphy_reg = &csiphy_dev->ctrl_reg->csiphy_reg;
 
 	if (csiphy_dev->csiphy_state == CAM_CSIPHY_START) {
 		soc_info = &csiphy_dev->soc_info;
@@ -1038,7 +942,8 @@ void cam_csiphy_shutdown(struct csiphy_device *csiphy_dev)
 			cam_csiphy_reset_phyconfig_param(csiphy_dev, i);
 		}
 
-		if (csiphy_reg->prgm_cmn_reg_across_csiphy) {
+		if (csiphy_dev->ctrl_reg->csiphy_reg
+			.prgm_cmn_reg_across_csiphy) {
 			mutex_lock(&active_csiphy_cnt_mutex);
 			active_csiphy_hw_cnt--;
 			mutex_unlock(&active_csiphy_cnt_mutex);
@@ -1160,116 +1065,12 @@ static int cam_csiphy_update_lane(
 	return 0;
 }
 
-static int cam_csiphy_cpas_ops(
-	uint32_t cpas_handle, bool start)
-{
-	int rc = 0;
-	struct cam_ahb_vote ahb_vote;
-	struct cam_axi_vote axi_vote = {0};
-
-	if (start) {
-		ahb_vote.type = CAM_VOTE_ABSOLUTE;
-		ahb_vote.vote.level = CAM_LOWSVS_VOTE;
-		axi_vote.num_paths = 1;
-		axi_vote.axi_path[0].path_data_type =
-			CAM_AXI_PATH_DATA_ALL;
-		axi_vote.axi_path[0].transac_type =
-			CAM_AXI_TRANSACTION_WRITE;
-		axi_vote.axi_path[0].camnoc_bw =
-			CAM_CPAS_DEFAULT_AXI_BW;
-		axi_vote.axi_path[0].mnoc_ab_bw =
-			CAM_CPAS_DEFAULT_AXI_BW;
-		axi_vote.axi_path[0].mnoc_ib_bw =
-			CAM_CPAS_DEFAULT_AXI_BW;
-
-		rc = cam_cpas_start(cpas_handle,
-			&ahb_vote, &axi_vote);
-		if (rc < 0) {
-			CAM_ERR(CAM_CSIPHY, "voting CPAS: %d", rc);
-			return rc;
-		}
-		CAM_DBG(CAM_CSIPHY, "CPAS START");
-	} else {
-		rc = cam_cpas_stop(cpas_handle);
-		if (rc < 0) {
-			CAM_ERR(CAM_CSIPHY, "de-voting CPAS: %d", rc);
-			return rc;
-		}
-		CAM_DBG(CAM_CSIPHY, "CPAS STOPPED");
-	}
-
-	return rc;
-}
-
-int cam_csiphy_util_update_aon_ops(
-	bool get_access, uint32_t phy_idx)
-{
-	uint32_t aon_config = 0;
-	uint32_t cpas_hdl = 0;
-	struct cam_csiphy_aon_sel_params_t *aon_sel_params;
-	int rc = 0;
-
-	if (phy_idx > MAX_CSIPHY) {
-		CAM_ERR(CAM_CSIPHY, "Null device");
-		return -ENODEV;
-	}
-
-	if (g_phy_data[phy_idx].aon_sel_param == NULL) {
-		CAM_ERR(CAM_CSIPHY, "AON select parameters are null");
-		return -EINVAL;
-	}
-
-	cpas_hdl = g_phy_data[phy_idx].cpas_handle;
-	aon_sel_params = g_phy_data[phy_idx].aon_sel_param;
-
-	CAM_DBG(CAM_CSIPHY, "PHY idx: %d", phy_idx);
-	rc = cam_csiphy_cpas_ops(cpas_hdl, true);
-	if (rc) {
-		if (rc == -EPERM) {
-			CAM_WARN(CAM_CSIPHY,
-				"CPHY: %d is already in start state");
-		} else {
-			CAM_ERR(CAM_CSIPHY, "voting CPAS: %d failed", rc);
-			return rc;
-		}
-	}
-
-	cam_cpas_reg_read(cpas_hdl, CAM_CPAS_REG_CPASTOP,
-		aon_sel_params->aon_cam_sel_offset,
-		true, &aon_config);
-
-	if (get_access) {
-		aon_config &= ~(aon_sel_params->cam_sel_mask |
-			aon_sel_params->mclk_sel_mask);
-		CAM_DBG(CAM_CSIPHY,
-			"Selecting MainCamera over AON Camera");
-	} else if (!get_access) {
-		aon_config |= (aon_sel_params->cam_sel_mask |
-			aon_sel_params->mclk_sel_mask);
-		CAM_DBG(CAM_CSIPHY,
-			"Releasing MainCamera to AON Camera");
-	}
-
-	CAM_DBG(CAM_CSIPHY, "value of aon_config = %u", aon_config);
-	if (cam_cpas_reg_write(cpas_hdl, CAM_CPAS_REG_CPASTOP,
-		aon_sel_params->aon_cam_sel_offset,
-		true, aon_config)) {
-		CAM_ERR(CAM_CSIPHY,
-				"CPAS AON sel register write failed");
-	}
-
-	if (rc != -EPERM)
-		cam_csiphy_cpas_ops(cpas_hdl, false);
-
-	return rc;
-}
-
 int32_t cam_csiphy_core_cfg(void *phy_dev,
 			void *arg)
 {
+	struct csiphy_device *csiphy_dev =
+		(struct csiphy_device *)phy_dev;
 	struct cam_control   *cmd = (struct cam_control *)arg;
-	struct csiphy_device *csiphy_dev = (struct csiphy_device *)phy_dev;
-	struct csiphy_reg_parms_t *csiphy_reg;
 	int32_t              rc = 0;
 
 	if (!csiphy_dev || !cmd) {
@@ -1283,7 +1084,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		return -EINVAL;
 	}
 
-	csiphy_reg = &csiphy_dev->ctrl_reg->csiphy_reg;
 	CAM_DBG(CAM_CSIPHY, "Opcode received: %d", cmd->op_code);
 	mutex_lock(&csiphy_dev->mutex);
 	switch (cmd->op_code) {
@@ -1345,16 +1145,14 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		if (csiphy_acq_params.combo_mode == 1) {
 			CAM_DBG(CAM_CSIPHY, "combo mode stream detected");
 			csiphy_dev->combo_mode = 1;
-			if (csiphy_acq_params.csiphy_3phase) {
-				CAM_DBG(CAM_CSIPHY, "3Phase ComboMode");
+			if (csiphy_acq_params.csiphy_3phase)
 				csiphy_dev->session_max_device_support =
 					CSIPHY_MAX_INSTANCES_PER_PHY;
-			} else {
+			else
 				csiphy_dev->session_max_device_support =
 					CSIPHY_MAX_INSTANCES_PER_PHY - 1;
-				CAM_DBG(CAM_CSIPHY, "2Phase ComboMode");
-			}
 		}
+
 		if (csiphy_acq_params.cphy_dphy_combo_mode == 1) {
 			CAM_DBG(CAM_CSIPHY,
 				"cphy_dphy_combo_mode stream detected");
@@ -1408,7 +1206,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		csiphy_dev->acquire_count++;
 		CAM_DBG(CAM_CSIPHY, "ACQUIRE_CNT: %d",
 			csiphy_dev->acquire_count);
-
 		if (csiphy_dev->csiphy_state == CAM_CSIPHY_INIT)
 			csiphy_dev->csiphy_state = CAM_CSIPHY_ACQUIRE;
 	}
@@ -1429,7 +1226,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		int32_t offset, rc = 0;
 		struct cam_start_stop_dev_cmd config;
 
-		CAM_DBG(CAM_CSIPHY, "STOP_DEV CALLED");
 		rc = copy_from_user(&config, (void __user *)cmd->handle,
 					sizeof(config));
 		if (rc < 0) {
@@ -1478,7 +1274,8 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 
 		csiphy_dev->csiphy_info[offset].csiphy_cpas_cp_reg_mask = 0x0;
 
-		if (csiphy_reg->prgm_cmn_reg_across_csiphy) {
+		if (csiphy_dev->ctrl_reg->csiphy_reg
+			.prgm_cmn_reg_across_csiphy) {
 			mutex_lock(&active_csiphy_cnt_mutex);
 			active_csiphy_hw_cnt--;
 			mutex_unlock(&active_csiphy_cnt_mutex);
@@ -1490,10 +1287,9 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		if (rc < 0)
 			CAM_ERR(CAM_CSIPHY, "Failed in csiphy release");
 
-		if (cam_csiphy_cpas_ops(csiphy_dev->cpas_handle, false)) {
-			CAM_ERR(CAM_CSIPHY, "Failed in de-voting CPAS");
-			rc = -EFAULT;
-		}
+		rc = cam_cpas_stop(csiphy_dev->cpas_handle);
+		if (rc < 0)
+			CAM_ERR(CAM_CSIPHY, "de-voting CPAS: %d", rc);
 
 		CAM_DBG(CAM_CSIPHY, "All PHY devices stopped");
 		csiphy_dev->csiphy_state = CAM_CSIPHY_ACQUIRE;
@@ -1508,8 +1304,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 	case CAM_RELEASE_DEV: {
 		int32_t offset;
 		struct cam_release_dev_cmd release;
-
-		CAM_DBG(CAM_CSIPHY, "RELEASE_DEV Called");
 
 		if (!csiphy_dev->acquire_count) {
 			CAM_ERR(CAM_CSIPHY, "No valid devices to release");
@@ -1567,7 +1361,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 	case CAM_CONFIG_DEV: {
 		struct cam_config_dev_cmd config;
 
-		CAM_DBG(CAM_CSIPHY, "CONFIG_DEV Called");
 		if (copy_from_user(&config,
 			u64_to_user_ptr(cmd->handle),
 					sizeof(config))) {
@@ -1582,11 +1375,13 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		break;
 	}
 	case CAM_START_DEV: {
+		struct cam_ahb_vote ahb_vote;
+		struct cam_axi_vote axi_vote = {0};
 		struct cam_start_stop_dev_cmd config;
-		int32_t offset;
+		int32_t i, offset;
 		int clk_vote_level = -1;
+		unsigned long clk_rate = 0;
 
-		CAM_DBG(CAM_CSIPHY, "START_DEV Called");
 		rc = copy_from_user(&config, (void __user *)cmd->handle,
 			sizeof(config));
 		if (rc < 0) {
@@ -1624,6 +1419,21 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 					"Failed to set the clk_rate level: %d",
 					clk_vote_level);
 				rc = 0;
+			}
+
+			for (i = 0; i < csiphy_dev->soc_info.num_clk; i++) {
+				if (i == csiphy_dev->soc_info.src_clk_idx) {
+					CAM_DBG(CAM_CSIPHY, "Skipping call back for src clk %s",
+						csiphy_dev->soc_info.clk_name[i]);
+					continue;
+				}
+				clk_rate = cam_soc_util_get_clk_rate_applied(
+					&csiphy_dev->soc_info, i, false, clk_vote_level);
+				if(clk_rate > 0) {
+					cam_subdev_notify_message(CAM_TFE_DEVICE_TYPE,
+						CAM_SUBDEV_MESSAGE_CLOCK_UPDATE,
+						clk_rate);
+				}
 			}
 
 			if (csiphy_dev->csiphy_info[offset].secure_mode == 1) {
@@ -1672,8 +1482,21 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 			goto release_mutex;
 		}
 
-		rc = cam_csiphy_cpas_ops(csiphy_dev->cpas_handle, true);
-		if (rc) {
+		CAM_DBG(CAM_CSIPHY, "Start_dev_cnt: %d",
+			csiphy_dev->start_dev_count);
+
+		ahb_vote.type = CAM_VOTE_ABSOLUTE;
+		ahb_vote.vote.level = CAM_LOWSVS_VOTE;
+		axi_vote.num_paths = 1;
+		axi_vote.axi_path[0].path_data_type = CAM_AXI_PATH_DATA_ALL;
+		axi_vote.axi_path[0].transac_type = CAM_AXI_TRANSACTION_WRITE;
+		axi_vote.axi_path[0].camnoc_bw = CAM_CPAS_DEFAULT_AXI_BW;
+		axi_vote.axi_path[0].mnoc_ab_bw = CAM_CPAS_DEFAULT_AXI_BW;
+		axi_vote.axi_path[0].mnoc_ib_bw = CAM_CPAS_DEFAULT_AXI_BW;
+
+		rc = cam_cpas_start(csiphy_dev->cpas_handle,
+			&ahb_vote, &axi_vote);
+		if (rc < 0) {
 			CAM_ERR(CAM_CSIPHY, "voting CPAS: %d", rc);
 			goto release_mutex;
 		}
@@ -1684,8 +1507,9 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 					CAM_CPAS_HW_IDX_ANY, NULL)) {
 				CAM_ERR(CAM_CSIPHY,
 					"sec_cam: camera fuse bit not set");
+				cam_cpas_stop(csiphy_dev->cpas_handle);
 				rc = -EINVAL;
-				goto cpas_stop;
+				goto release_mutex;
 			}
 
 			rc = cam_csiphy_notify_secure_mode(
@@ -1694,14 +1518,16 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 			if (rc < 0) {
 				csiphy_dev->csiphy_info[offset].secure_mode =
 					CAM_SECURE_MODE_NON_SECURE;
-				goto cpas_stop;
+				cam_cpas_stop(csiphy_dev->cpas_handle);
+				goto release_mutex;
 			}
 		}
 
 		rc = cam_csiphy_enable_hw(csiphy_dev, offset);
 		if (rc != 0) {
 			CAM_ERR(CAM_CSIPHY, "cam_csiphy_enable_hw failed");
-			goto cpas_stop;
+			cam_cpas_stop(csiphy_dev->cpas_handle);
+			goto release_mutex;
 		}
 		rc = cam_csiphy_config_dev(csiphy_dev, config.dev_handle);
 		if (csiphy_dump == 1)
@@ -1710,22 +1536,18 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		if (rc < 0) {
 			CAM_ERR(CAM_CSIPHY, "cam_csiphy_config_dev failed");
 			cam_csiphy_disable_hw(csiphy_dev);
-			goto cpas_stop;
+			cam_cpas_stop(csiphy_dev->cpas_handle);
+			goto release_mutex;
 		}
 		csiphy_dev->start_dev_count++;
 
-		if (csiphy_reg->prgm_cmn_reg_across_csiphy) {
+		if (csiphy_dev->ctrl_reg->csiphy_reg
+			.prgm_cmn_reg_across_csiphy) {
 			cam_csiphy_prgm_cmn_data(csiphy_dev, false);
 
 			mutex_lock(&active_csiphy_cnt_mutex);
 			active_csiphy_hw_cnt++;
 			mutex_unlock(&active_csiphy_cnt_mutex);
-		}
-
-		if (csiphy_dev->en_status_reg_dump) {
-			usleep_range(50000, 50005);
-			CAM_INFO(CAM_CSIPHY, "Status Reg Dump after config");
-			cam_csiphy_print_status_reg(csiphy_dev);
 		}
 
 		CAM_DBG(CAM_CSIPHY, "START DEV CNT: %d",
@@ -1748,15 +1570,8 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 			sizeof(struct cam_config_dev_cmd))) {
 			CAM_ERR(CAM_CSIPHY, "failed copy config ext\n");
 			rc = -EFAULT;
-			goto release_mutex;
 		} else {
 			rc = cam_csiphy_external_cmd(csiphy_dev, &submit_cmd);
-			if (rc) {
-				CAM_ERR(CAM_CSIPHY,
-					"exteranal command configuration failed rc: %d",
-					rc);
-				goto release_mutex;
-			}
 		}
 		break;
 	}
@@ -1766,12 +1581,6 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 		goto release_mutex;
 	}
 
-	mutex_unlock(&csiphy_dev->mutex);
-	return rc;
-
-cpas_stop:
-	if (cam_csiphy_cpas_ops(csiphy_dev->cpas_handle, false))
-		CAM_ERR(CAM_CSIPHY, "cpas stop failed");
 release_mutex:
 	mutex_unlock(&csiphy_dev->mutex);
 
@@ -1793,8 +1602,4 @@ void cam_csiphy_register_baseaddress(struct csiphy_device *csiphy_dev)
 
 	g_phy_data[csiphy_dev->soc_info.index].base_address =
 		csiphy_dev->soc_info.reg_map[0].mem_base;
-	g_phy_data[csiphy_dev->soc_info.index].cpas_handle =
-		csiphy_dev->cpas_handle;
-	g_phy_data[csiphy_dev->soc_info.index].aon_sel_param =
-		csiphy_dev->ctrl_reg->csiphy_reg.aon_sel_params;
 }

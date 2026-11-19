@@ -8,9 +8,9 @@
 #include "cam_csiphy_soc.h"
 #include "cam_csiphy_core.h"
 #include <media/cam_sensor.h>
+#include <dt-bindings/msm/msm-camera.h>
 #include "camera_main.h"
 
-#define CSIPHY_DEBUGFS_NAME_MAX_SIZE 30
 static struct dentry *root_dentry;
 
 static void cam_csiphy_subdev_handle_message(
@@ -24,15 +24,8 @@ static void cam_csiphy_subdev_handle_message(
 	case CAM_SUBDEV_MESSAGE_IRQ_ERR:
 		CAM_INFO(CAM_CSIPHY, "subdev index : %d CSIPHY index: %d",
 				csiphy_dev->soc_info.index, data);
-		if (data == csiphy_dev->soc_info.index) {
+		if (data == csiphy_dev->soc_info.index)
 			cam_csiphy_status_dmp(csiphy_dev);
-
-			if (csiphy_dev->en_status_reg_dump) {
-				CAM_INFO(CAM_CSIPHY,
-					"Status Reg Dump on failure");
-				cam_csiphy_print_status_reg(csiphy_dev);
-			}
-		}
 		break;
 	default:
 		break;
@@ -43,7 +36,7 @@ static int cam_csiphy_debug_register(struct csiphy_device *csiphy_dev)
 {
 	int rc = 0;
 	struct dentry *dbgfileptr = NULL;
-	char debugfs_name[CSIPHY_DEBUGFS_NAME_MAX_SIZE];
+	char debugfs_name[25];
 
 	if (!csiphy_dev) {
 		CAM_ERR(CAM_CSIPHY, "null CSIPHY dev ptr");
@@ -62,19 +55,11 @@ static int cam_csiphy_debug_register(struct csiphy_device *csiphy_dev)
 		root_dentry = dbgfileptr;
 	}
 
-	snprintf(debugfs_name, CSIPHY_DEBUGFS_NAME_MAX_SIZE, "%s%d%s", "csiphy",
+	snprintf(debugfs_name, 25, "%s%d%s", "csiphy",
 		csiphy_dev->soc_info.index,
 		"_en_irq_dump");
 	dbgfileptr = debugfs_create_bool(debugfs_name, 0644,
 		root_dentry, &csiphy_dev->enable_irq_dump);
-
-	memset(debugfs_name, 0, CSIPHY_DEBUGFS_NAME_MAX_SIZE);
-
-	snprintf(debugfs_name, CSIPHY_DEBUGFS_NAME_MAX_SIZE, "%s%d%s", "csiphy",
-		csiphy_dev->soc_info.index,
-		"_en_status_reg_dump");
-	dbgfileptr = debugfs_create_bool(debugfs_name, 0644,
-		root_dentry, &csiphy_dev->en_status_reg_dump);
 
 	if (IS_ERR(dbgfileptr)) {
 		if (PTR_ERR(dbgfileptr) == -ENODEV)
@@ -225,6 +210,15 @@ static int cam_csiphy_component_bind(struct device *dev,
 		CAM_ERR(CAM_CSIPHY, "DT parsing failed: %d", rc);
 		goto csiphy_no_resource;
 	}
+	/* validate PHY FUSE only for CSIPHY4 */
+	if ((new_csiphy_dev->soc_info.index == 4) &&
+		!cam_cpas_is_feature_supported(
+			CAM_CPAS_CSIPHY_FUSE,
+			(1 << new_csiphy_dev->soc_info.index), NULL)) {
+		CAM_ERR(CAM_CSIPHY, "PHY%d is not supported: %d",
+			new_csiphy_dev->soc_info.index);
+		goto csiphy_no_resource;
+	}
 
 	new_csiphy_dev->v4l2_dev_str.internal_ops =
 		&csiphy_subdev_intern_ops;
@@ -287,7 +281,6 @@ static int cam_csiphy_component_bind(struct device *dev,
 	new_csiphy_dev->cpas_handle = cpas_parms.client_handle;
 
 	cam_csiphy_register_baseaddress(new_csiphy_dev);
-
 
 	CAM_DBG(CAM_CSIPHY, "%s component bound successfully",
 		pdev->name);

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
  */
 
 
@@ -14,7 +14,6 @@
 #define CAM_VFE_BUS_VER3_MAX_MID_PER_PORT 4
 #define CAM_VFE_BUS_VER3_480_MAX_CLIENTS     26
 #define CAM_VFE_BUS_VER3_680_MAX_CLIENTS     28
-#define CAM_VFE_BUS_VER3_CONS_ERR_MAX        21
 
 enum cam_vfe_bus_ver3_vfe_core_id {
 	CAM_VFE_BUS_VER3_VFE_CORE_0,
@@ -78,25 +77,14 @@ enum cam_vfe_bus_ver3_vfe_out_type {
 	CAM_VFE_BUS_VER3_VFE_OUT_DS16_DISP,
 	CAM_VFE_BUS_VER3_VFE_OUT_2PD,
 	CAM_VFE_BUS_VER3_VFE_OUT_LCR,
-	CAM_VFE_BUS_VER3_VFE_OUT_SPARSE_PD,
 	CAM_VFE_BUS_VER3_VFE_OUT_AWB_BFW,
-	CAM_VFE_BUS_VER3_VFE_OUT_PREPROCESS_2PD,
+	CAM_VFE_BUS_VER3_VFE_OUT_2PD_STATS,
 	CAM_VFE_BUS_VER3_VFE_OUT_STATS_AEC_BE,
 	CAM_VFE_BUS_VER3_VFE_OUT_LTM_STATS,
 	CAM_VFE_BUS_VER3_VFE_OUT_STATS_GTM_BHIST,
-	CAM_VFE_BUS_VER3_VFE_OUT_STATS_BG,
-	CAM_VFE_BUS_VER3_VFE_OUT_PREPROCESS_RAW,
+	CAM_VFE_BUS_VER3_VFE_OUT_STATS_BE,
+	CAM_VFE_BUS_VER3_VFE_OUT_GAMMA,
 	CAM_VFE_BUS_VER3_VFE_OUT_MAX,
-};
-
-/*
- * struct cam_vfe_constraint_error_info:
- *
- * @Brief:        Constraint error info
- */
-struct cam_vfe_constraint_error_info {
-	uint32_t  bitmask;
-	char     *error_description;
 };
 
 /*
@@ -189,9 +177,7 @@ struct cam_vfe_bus_ver3_vfe_out_hw_info {
 	uint32_t                            source_group;
 	uint32_t                         mid[CAM_VFE_BUS_VER3_MAX_MID_PER_PORT];
 	uint32_t                            num_wm;
-	uint32_t                            line_based;
 	uint32_t                            wm_idx[PLANE_MAX];
-	uint8_t                            *name[PLANE_MAX];
 };
 
 /*
@@ -203,7 +189,6 @@ struct cam_vfe_bus_ver3_vfe_out_hw_info {
  * @num_client:            Total number of write clients
  * @bus_client_reg:        Bus client register info
  * @vfe_out_hw_info:       VFE output capability
- * @constraint_error_list: Static list of all constraint errors
  * @num_comp_grp:          Number of composite groups
  * @comp_done_shift:       Mask shift for comp done mask
  * @top_irq_shift:         Mask shift for top level BUS WR irq
@@ -211,7 +196,6 @@ struct cam_vfe_bus_ver3_vfe_out_hw_info {
  * @max_out_res:           Max vfe out resource value supported for hw
  * @supported_irq:         Mask to indicate the IRQ supported
  * @comp_cfg_needed:       Composite group config is needed for hw
- * @pack_align_shift:      Shift value for alignment of packer format
  */
 struct cam_vfe_bus_ver3_hw_info {
 	struct cam_vfe_bus_ver3_reg_offset_common common_reg;
@@ -221,8 +205,6 @@ struct cam_vfe_bus_ver3_hw_info {
 	uint32_t num_out;
 	struct cam_vfe_bus_ver3_vfe_out_hw_info
 		vfe_out_hw_info[CAM_VFE_BUS_VER3_VFE_OUT_MAX];
-	struct cam_vfe_constraint_error_info
-		constraint_error_list[CAM_VFE_BUS_VER3_CONS_ERR_MAX];
 	uint32_t num_comp_grp;
 	uint32_t comp_done_shift;
 	uint32_t top_irq_shift;
@@ -230,7 +212,6 @@ struct cam_vfe_bus_ver3_hw_info {
 	uint32_t max_out_res;
 	uint32_t supported_irq;
 	bool comp_cfg_needed;
-	uint32_t pack_align_shift;
 };
 
 /*

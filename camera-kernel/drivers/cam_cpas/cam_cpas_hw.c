@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/device.h>
@@ -15,10 +15,6 @@
 #include "cam_cpas_soc.h"
 #include "cam_req_mgr_dev.h"
 #include "cam_smmu_api.h"
-#include "cam_compat.h"
-#include "cam_cpastop_hw.h"
-
-#define CAM_CPAS_LOG_BUF_LEN 512
 
 static uint cam_min_camnoc_ib_bw;
 module_param(cam_min_camnoc_ib_bw, uint, 0644);
@@ -487,46 +483,6 @@ static int cam_cpas_hw_reg_read(struct cam_hw_info *cpas_hw,
 	return rc;
 }
 
-static int cam_cpas_hw_dump_camnoc_buff_fill_info(
-	struct cam_hw_info *cpas_hw,
-	uint32_t client_handle)
-{
-	int rc = 0, i;
-	uint32_t val = 0;
-	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
-	struct cam_camnoc_info *camnoc_info =
-		(struct cam_camnoc_info *) cpas_core->camnoc_info;
-	char log_buf[CAM_CPAS_LOG_BUF_LEN] = {0};
-	size_t len = 0;
-
-	if (!camnoc_info) {
-		CAM_ERR(CAM_CPAS, "Invalid camnoc info for hw_version: 0x%x",
-			cpas_hw->soc_info.hw_version);
-		return -EINVAL;
-	}
-
-	for (i = 0; i < camnoc_info->specific_size; i++) {
-		if ((!camnoc_info->specific[i].enable) ||
-			(!camnoc_info->specific[i].maxwr_low.enable))
-			continue;
-
-		rc = cam_cpas_hw_reg_read(cpas_hw, client_handle,
-			CAM_CPAS_REG_CAMNOC,
-			camnoc_info->specific[i].maxwr_low.offset, true, &val);
-		if (rc)
-			break;
-
-		len += scnprintf((log_buf + len), (CAM_CPAS_LOG_BUF_LEN - len),
-			" %s:[%d %d]", camnoc_info->specific[i].port_name,
-			(val & 0x7FF), (val & 0x7F0000) >> 16);
-	}
-
-	CAM_INFO(CAM_CPAS, "CAMNOC Fill level [Queued Pending] %s", log_buf);
-
-	return rc;
-
-}
-
 static int cam_cpas_util_set_camnoc_axi_clk_rate(
 	struct cam_hw_info *cpas_hw)
 {
@@ -593,8 +549,7 @@ static int cam_cpas_util_set_camnoc_axi_clk_rate(
 		do_div(intermediate_result, soc_private->camnoc_bus_width);
 		clk_rate = intermediate_result;
 
-		CAM_DBG(CAM_CPAS,
-			"Setting camnoc axi clk rate[BW Clk] : [%llu %lld]",
+		CAM_DBG(CAM_CPAS, "Setting camnoc axi clk rate : %llu %lld",
 			required_camnoc_bw, clk_rate);
 
 		/*
@@ -1165,7 +1120,7 @@ static int cam_cpas_hw_update_axi_vote(struct cam_hw_info *cpas_hw,
 	cam_cpas_update_monitor_array(cpas_hw, "CPAS AXI post-update",
 		client_indx);
 unlock_client:
-	cam_free_clear((void *)axi_vote);
+	kzfree(axi_vote);
 	axi_vote = NULL;
 	mutex_unlock(&cpas_core->client_mutex[client_indx]);
 	mutex_unlock(&cpas_hw->hw_mutex);
@@ -2020,22 +1975,13 @@ static void cam_cpas_update_monitor_array(struct cam_hw_info *cpas_hw,
 	const char *identifier_string, int32_t identifier_value)
 {
 	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
-	struct cam_camnoc_info *camnoc_info =
-		(struct cam_camnoc_info *) cpas_core->camnoc_info;
 	struct cam_hw_soc_info *soc_info = &cpas_hw->soc_info;
 	struct cam_cpas_private_soc *soc_private =
 		(struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
 	struct cam_cpas_monitor *entry;
 	int iterator;
-	int i, j = 0;
+	int i;
 	int reg_camnoc = cpas_core->regbase_index[CAM_CPAS_REG_CAMNOC];
-	uint32_t val = 0;
-
-	if (!camnoc_info) {
-		CAM_ERR(CAM_CPAS, "Invalid camnoc info for hw_version: 0x%x",
-			cpas_hw->soc_info.hw_version);
-		return;
-	}
 
 	CAM_CPAS_INC_MONITOR_HEAD(&cpas_core->monitor_head, &iterator);
 
@@ -2081,9 +2027,6 @@ static void cam_cpas_update_monitor_array(struct cam_hw_info *cpas_hw,
 		uint32_t be_mnoc_offset =
 			soc_private->rpmh_info[CAM_RPMH_BCM_BE_OFFSET] +
 			(0x4 * soc_private->rpmh_info[CAM_RPMH_BCM_MNOC_INDEX]);
-		uint32_t be_shub_offset =
-			soc_private->rpmh_info[CAM_RPMH_BCM_BE_OFFSET] +
-			(0x4 * 1); /* i=1 for SHUB, hardcode for now */
 
 		/*
 		 * 0x4, 0x800 - DDR
@@ -2093,33 +2036,21 @@ static void cam_cpas_update_monitor_array(struct cam_hw_info *cpas_hw,
 		entry->fe_mnoc = cam_io_r_mb(rpmh_base + fe_mnoc_offset);
 		entry->be_ddr = cam_io_r_mb(rpmh_base + be_ddr_offset);
 		entry->be_mnoc = cam_io_r_mb(rpmh_base + be_mnoc_offset);
-		entry->be_shub = cam_io_r_mb(rpmh_base + be_shub_offset);
-
-		CAM_DBG(CAM_CPAS,
-			"fe_ddr=0x%x, fe_mnoc=0x%x, be_ddr=0x%x, be_mnoc=0x%x",
-			entry->fe_ddr, entry->fe_mnoc, entry->be_ddr,
-			entry->be_mnoc);
 	}
 
-	for (i = 0; i < camnoc_info->specific_size; i++) {
-		if ((!camnoc_info->specific[i].enable) ||
-			(!camnoc_info->specific[i].maxwr_low.enable))
-			continue;
+	entry->camnoc_fill_level[0] = cam_io_r_mb(
+		soc_info->reg_map[reg_camnoc].mem_base + 0xA20);
+	entry->camnoc_fill_level[1] = cam_io_r_mb(
+		soc_info->reg_map[reg_camnoc].mem_base + 0x1420);
+	entry->camnoc_fill_level[2] = cam_io_r_mb(
+		soc_info->reg_map[reg_camnoc].mem_base + 0x1A20);
 
-		if (j >= CAM_CAMNOC_FILL_LVL_REG_INFO_MAX) {
-			CAM_WARN(CAM_CPAS,
-				"CPAS monitor reg info buffer full, max : %d", j);
-			break;
-		}
-
-		entry->camnoc_port_name[j] = camnoc_info->specific[i].port_name;
-		val = cam_io_r_mb(soc_info->reg_map[reg_camnoc].mem_base +
-			camnoc_info->specific[i].maxwr_low.offset);
-		entry->camnoc_fill_level[j] = val;
-		j++;
+	if (cpas_hw->soc_info.hw_version == CAM_CPAS_TITAN_580_V100) {
+		entry->camnoc_fill_level[3] = cam_io_r_mb(
+			soc_info->reg_map[reg_camnoc].mem_base + 0x7620);
+		entry->camnoc_fill_level[4] = cam_io_r_mb(
+			soc_info->reg_map[reg_camnoc].mem_base + 0x7420);
 	}
-
-	entry->num_camnoc_lvl_regs = j;
 }
 
 static void cam_cpas_dump_monitor_array(
@@ -2131,8 +2062,6 @@ static void cam_cpas_dump_monitor_array(
 	uint64_t ms, tmp, hrs, min, sec;
 	struct cam_cpas_monitor *entry;
 	struct timespec64 curr_timestamp;
-	char log_buf[CAM_CPAS_LOG_BUF_LEN];
-	size_t len;
 
 	if (!cpas_core->full_state_dump)
 		return;
@@ -2172,8 +2101,6 @@ static void cam_cpas_dump_monitor_array(
 		sec = do_div(tmp, 60);
 		min = do_div(tmp, 60);
 		hrs = do_div(tmp, 24);
-		memset(log_buf, 0, sizeof(log_buf));
-		len = 0;
 
 		CAM_INFO(CAM_CPAS,
 			"**** %llu:%llu:%llu.%llu : Index[%d] Identifier[%s][%d] camnoc=%lld, ahb=%d",
@@ -2193,20 +2120,23 @@ static void cam_cpas_dump_monitor_array(
 
 		if (cpas_core->regbase_index[CAM_CPAS_REG_RPMH] != -1) {
 			CAM_INFO(CAM_CPAS,
-				"fe_ddr=0x%x, fe_mnoc=0x%x, be_ddr=0x%x, be_mnoc=0x%x, be_shub=0x%x",
+				"fe_ddr=0x%x, fe_mnoc=0x%x, be_ddr=0x%x, be_mnoc=0x%x",
 				entry->fe_ddr, entry->fe_mnoc,
-				entry->be_ddr, entry->be_mnoc, entry->be_shub);
+				entry->be_ddr, entry->be_mnoc);
 		}
 
-		for (j = 0; j < entry->num_camnoc_lvl_regs; j++) {
-			len += scnprintf((log_buf + len),
-				(CAM_CPAS_LOG_BUF_LEN - len), " %s:[%d %d]",
-				entry->camnoc_port_name[j],
-				(entry->camnoc_fill_level[j] & 0x7FF),
-				(entry->camnoc_fill_level[j] & 0x7F0000) >> 16);
-		}
-
-		CAM_INFO(CAM_CPAS, "CAMNOC REG[Queued Pending] %s", log_buf);
+		CAM_INFO(CAM_CPAS,
+			"CAMNOC REG[Queued Pending] linear[%d %d] rdi0_wr[%d %d] ubwc_stats0[%d %d] ubwc_stats1[%d %d] rdi1_wr[%d %d]",
+			(entry->camnoc_fill_level[0] & 0x7FF),
+			(entry->camnoc_fill_level[0] & 0x7F0000) >> 16,
+			(entry->camnoc_fill_level[1] & 0x7FF),
+			(entry->camnoc_fill_level[1] & 0x7F0000) >> 16,
+			(entry->camnoc_fill_level[2] & 0x7FF),
+			(entry->camnoc_fill_level[2] & 0x7F0000) >> 16,
+			(entry->camnoc_fill_level[3] & 0x7FF),
+			(entry->camnoc_fill_level[3] & 0x7F0000) >> 16,
+			(entry->camnoc_fill_level[4] & 0x7FF),
+			(entry->camnoc_fill_level[4] & 0x7F0000) >> 16);
 
 		index = (index + 1) % CAM_CPAS_MONITOR_MAX_ENTRIES;
 	}
@@ -2247,149 +2177,6 @@ static int cam_cpas_select_qos(struct cam_hw_info *cpas_hw,
 
 done:
 	mutex_unlock(&cpas_hw->hw_mutex);
-	return rc;
-}
-
-static int cam_cpas_activate_cache(
-	struct cam_hw_info *cpas_hw,
-	struct cam_sys_cache_info *cache_info)
-{
-	int rc = 0;
-
-	mutex_lock(&cpas_hw->hw_mutex);
-	cache_info->ref_cnt++;
-	if (cache_info->ref_cnt > 1) {
-		mutex_unlock(&cpas_hw->hw_mutex);
-		CAM_DBG(CAM_CPAS, "Cache: %s has already been activated cnt: %d",
-			cache_info->name, cache_info->ref_cnt);
-		return rc;
-	}
-
-	rc = llcc_slice_activate(cache_info->slic_desc);
-	if (rc) {
-		CAM_ERR(CAM_CPAS, "Failed to activate cache:%s",
-			cache_info->name);
-		goto end;
-	}
-
-	mutex_unlock(&cpas_hw->hw_mutex);
-	CAM_DBG(CAM_CPAS, "Activated cache:%s", cache_info->name);
-	return rc;
-
-end:
-	cache_info->ref_cnt--;
-	mutex_unlock(&cpas_hw->hw_mutex);
-	return rc;
-}
-
-static int cam_cpas_deactivate_cache(
-	struct cam_hw_info *cpas_hw,
-	struct cam_sys_cache_info *cache_info)
-{
-	int rc = 0;
-
-	mutex_lock(&cpas_hw->hw_mutex);
-	if (!cache_info->ref_cnt) {
-		mutex_unlock(&cpas_hw->hw_mutex);
-		CAM_ERR(CAM_CPAS, "Unbalanced deactivate");
-		return -EFAULT;
-	}
-
-	cache_info->ref_cnt--;
-	if (cache_info->ref_cnt) {
-		mutex_unlock(&cpas_hw->hw_mutex);
-		CAM_DBG(CAM_CPAS, "activate cnt for: %s non-zero: %d",
-			cache_info->name, cache_info->ref_cnt);
-		return rc;
-	}
-
-	rc = llcc_slice_deactivate(cache_info->slic_desc);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "Failed to deactivate cache:%s",
-			cache_info->name);
-
-	mutex_unlock(&cpas_hw->hw_mutex);
-	CAM_DBG(CAM_CPAS, "De-activated cache:%s", cache_info->name);
-	return rc;
-}
-
-static inline int cam_cpas_validate_cache_type(
-	uint32_t num_caches, enum cam_sys_cache_config_types type)
-{
-	if ((!num_caches) || (type < 0) || (type >= num_caches))
-		return -EINVAL;
-	else
-		return 0;
-}
-
-static int cam_cpas_get_slice_id(
-	struct cam_hw_info *cpas_hw,
-	enum cam_sys_cache_config_types type)
-{
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *)cpas_hw->soc_info.soc_private;
-	uint32_t num_caches = soc_private->num_caches;
-	int scid = -1, i;
-
-	if (cam_cpas_validate_cache_type(num_caches, type))
-		goto end;
-
-	for (i = 0; i < num_caches; i++) {
-		if (type == soc_private->llcc_info[i].type) {
-			scid = soc_private->llcc_info[i].scid;
-			CAM_DBG(CAM_CPAS, "Cache:%s type:%d scid:%d",
-				soc_private->llcc_info[i].name, type, scid);
-			break;
-		}
-	}
-
-end:
-	return scid;
-}
-
-static int cam_cpas_activate_cache_slice(
-	struct cam_hw_info *cpas_hw,
-	enum cam_sys_cache_config_types type)
-{
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *)cpas_hw->soc_info.soc_private;
-	uint32_t num_caches = soc_private->num_caches;
-	int rc = 0, i;
-
-	CAM_DBG(CAM_CPAS, "Activate type: %d", type);
-	if (cam_cpas_validate_cache_type(num_caches, type))
-		goto end;
-
-	for (i = 0; i < num_caches; i++) {
-		if (type == soc_private->llcc_info[i].type)
-			rc = cam_cpas_activate_cache(cpas_hw,
-				&soc_private->llcc_info[i]);
-	}
-
-end:
-	return rc;
-}
-
-static int cam_cpas_deactivate_cache_slice(
-	struct cam_hw_info *cpas_hw,
-	enum cam_sys_cache_config_types type)
-{
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *)cpas_hw->soc_info.soc_private;
-	uint32_t num_caches = soc_private->num_caches;
-	int rc = 0, i;
-
-	CAM_DBG(CAM_CPAS, "De-activate type: %d", type);
-	if (cam_cpas_validate_cache_type(num_caches, type))
-		goto end;
-
-	for (i = 0; i < num_caches; i++) {
-		if (type == soc_private->llcc_info[i].type)
-			rc = cam_cpas_deactivate_cache(cpas_hw,
-				&soc_private->llcc_info[i]);
-	}
-
-end:
 	return rc;
 }
 
@@ -2527,56 +2314,6 @@ static int cam_cpas_hw_process_cmd(void *hw_priv,
 
 		selection_mask = (uint32_t *)cmd_args;
 		rc = cam_cpas_select_qos(hw_priv, *selection_mask);
-		break;
-	}
-	case CAM_CPAS_HW_CMD_GET_SCID: {
-		enum cam_sys_cache_config_types type;
-
-		if (sizeof(enum cam_sys_cache_config_types) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-		type = *((enum cam_sys_cache_config_types *) cmd_args);
-		rc = cam_cpas_get_slice_id(hw_priv, type);
-	}
-		break;
-	case CAM_CPAS_HW_CMD_ACTIVATE_LLC: {
-		enum cam_sys_cache_config_types type;
-
-		if (sizeof(enum cam_sys_cache_config_types) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-		type = *((enum cam_sys_cache_config_types *) cmd_args);
-		rc = cam_cpas_activate_cache_slice(hw_priv, type);
-	}
-		break;
-	case CAM_CPAS_HW_CMD_DEACTIVATE_LLC: {
-		enum cam_sys_cache_config_types type;
-
-		if (sizeof(enum cam_sys_cache_config_types) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-		type = *((enum cam_sys_cache_config_types *) cmd_args);
-		rc = cam_cpas_deactivate_cache_slice(hw_priv, type);
-	}
-		break;
-	case CAM_CPAS_HW_CMD_DUMP_BUFF_FILL_INFO: {
-		uint32_t *client_handle;
-
-		if (sizeof(uint32_t) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-
-		client_handle = (uint32_t *)cmd_args;
-		rc = cam_cpas_hw_dump_camnoc_buff_fill_info(hw_priv,
-			*client_handle);
 		break;
 	}
 	default:

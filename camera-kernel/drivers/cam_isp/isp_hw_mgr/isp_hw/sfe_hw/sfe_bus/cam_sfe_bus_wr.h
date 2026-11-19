@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
 
@@ -11,7 +11,6 @@
 
 #define CAM_SFE_BUS_WR_MAX_CLIENTS     13
 #define CAM_SFE_BUS_WR_MAX_SUB_GRPS    6
-#define CAM_SFE_BUS_CONS_ERR_MAX       21
 
 enum cam_sfe_bus_wr_src_grp {
 	CAM_SFE_BUS_WR_SRC_GRP_0,
@@ -52,16 +51,6 @@ enum cam_sfe_bus_sfe_out_type {
 	CAM_SFE_BUS_SFE_OUT_BE_2,
 	CAM_SFE_BUS_SFE_OUT_BHIST_2,
 	CAM_SFE_BUS_SFE_OUT_MAX,
-};
-
-/*
- * struct cam_sfe_constraint_error_info:
- *
- * @Brief:        Constraint error info
- */
-struct cam_sfe_constraint_error_info {
-	uint32_t  bitmask;
-	char     *error_description;
 };
 
 /*
@@ -114,8 +103,6 @@ struct cam_sfe_bus_reg_offset_bus_client {
 	uint32_t debug_status_cfg;
 	uint32_t debug_status_0;
 	uint32_t debug_status_1;
-	uint32_t mmu_prefetch_cfg;
-	uint32_t mmu_prefetch_max_offset;
 	uint32_t comp_group;
 };
 
@@ -129,10 +116,8 @@ struct cam_sfe_bus_sfe_out_hw_info {
 	uint32_t                            max_width;
 	uint32_t                            max_height;
 	uint32_t                            source_group;
-	uint32_t                            mid[CAM_SFE_BUS_MAX_MID_PER_PORT];
 	uint32_t                            num_wm;
 	uint32_t                            wm_idx;
-	uint8_t                            *name;
 };
 
 /*
@@ -144,10 +129,8 @@ struct cam_sfe_bus_sfe_out_hw_info {
  * @num_client:       Total number of write clients
  * @bus_client_reg:   Bus client register info
  * @sfe_out_hw_info:  SFE output capability
- * @constraint_error_list: Static list of all constraint errors
  * @num_comp_grp:     Number of composite groups
  * @comp_done_shift:  Mask shift for comp done mask
- * @line_done_cfg:    Line done cfg for wr/rd sync
  * @top_irq_shift:    Mask shift for top level BUS WR irq
  */
 struct cam_sfe_bus_wr_hw_info {
@@ -158,11 +141,8 @@ struct cam_sfe_bus_wr_hw_info {
 	uint32_t num_out;
 	struct cam_sfe_bus_sfe_out_hw_info
 		sfe_out_hw_info[CAM_SFE_BUS_SFE_OUT_MAX];
-	struct cam_sfe_constraint_error_info
-		constraint_error_list[CAM_SFE_BUS_CONS_ERR_MAX];
 	uint32_t num_comp_grp;
 	uint32_t comp_done_shift;
-	uint32_t line_done_cfg;
 	uint32_t top_irq_shift;
 };
 

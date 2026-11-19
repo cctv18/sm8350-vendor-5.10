@@ -10,7 +10,7 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/mutex.h>
-#include <linux/spinlock_types.h>
+#include <linux/spinlock.h>
 #include <linux/workqueue.h>
 #include <linux/timer.h>
 #include <linux/bitops.h>
@@ -38,7 +38,6 @@
 #include "cam_req_mgr_workq.h"
 #include "cam_mem_mgr.h"
 #include "a5_core.h"
-#include "lx7_core.h"
 #include "hfi_sys_defs.h"
 #include "cam_debug_util.h"
 #include "cam_soc_util.h"
@@ -58,12 +57,6 @@ static const struct hfi_ops hfi_a5_ops = {
 	.irq_raise = cam_a5_irq_raise,
 	.irq_enable = cam_a5_irq_enable,
 	.iface_addr = cam_a5_iface_addr,
-};
-
-static const struct hfi_ops hfi_lx7_ops = {
-	.irq_raise = cam_lx7_irq_raise,
-	.irq_enable = cam_lx7_irq_enable,
-	.iface_addr = cam_lx7_iface_addr,
 };
 
 static struct cam_icp_hw_mgr icp_hw_mgr;
@@ -108,16 +101,10 @@ static const char *cam_icp_dev_type_to_name(
 	switch (dev_type) {
 	case CAM_ICP_RES_TYPE_BPS:
 		return "BPS";
-	case CAM_ICP_RES_TYPE_BPS_RT:
-		return "BPS_RT";
-	case CAM_ICP_RES_TYPE_BPS_SEMI_RT:
-		return "BPS_SEMI_RT";
-	case CAM_ICP_RES_TYPE_IPE:
-		return "IPE";
 	case CAM_ICP_RES_TYPE_IPE_RT:
 		return "IPE_RT";
-	case CAM_ICP_RES_TYPE_IPE_SEMI_RT:
-		return "IPE_SEMI_RT";
+	case CAM_ICP_RES_TYPE_IPE:
+		return "IPE";
 	default:
 		return "Invalid dev type";
 	}
@@ -437,23 +424,6 @@ done:
 	return rc;
 }
 
-static inline bool cam_icp_validate_bw_path_idx(
-	int path_idx, uint32_t path_data_type)
-{
-	if (path_idx < 0) {
-		return true;
-	} else if (path_idx >= CAM_ICP_MAX_PER_PATH_VOTES) {
-		CAM_WARN(CAM_PERF,
-			"Invalid path: %u start offset: %d, max: %d",
-			path_data_type,
-			CAM_AXI_PATH_DATA_IPE_START_OFFSET,
-			CAM_ICP_MAX_PER_PATH_VOTES);
-		return true;
-	} else {
-		return false;
-	}
-}
-
 static int cam_icp_remove_ctx_bw(struct cam_icp_hw_mgr *hw_mgr,
 	struct cam_icp_hw_ctx_data *ctx_data)
 {
@@ -571,9 +541,14 @@ static int cam_icp_remove_ctx_bw(struct cam_icp_hw_mgr *hw_mgr,
 				CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 			}
 
-			if (cam_icp_validate_bw_path_idx(path_index,
-				ctx_data->clk_info.axi_path[i].path_data_type))
+			if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
+				CAM_WARN(CAM_PERF,
+				"Invalid path %d, start offset=%d, max=%d",
+				ctx_data->clk_info.axi_path[i].path_data_type,
+				CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+				CAM_ICP_MAX_PER_PATH_VOTES);
 				continue;
+			}
 
 			clk_info->axi_path[path_index].camnoc_bw -=
 				ctx_data->clk_info.axi_path[i].camnoc_bw;
@@ -1087,8 +1062,7 @@ static bool cam_icp_update_clk_free(struct cam_icp_hw_mgr *hw_mgr,
 
 static bool cam_icp_debug_clk_update(struct cam_icp_clk_info *hw_mgr_clk_info)
 {
-	if (icp_hw_mgr.icp_debug_clk < ICP_CLK_TURBO_HZ &&
-		icp_hw_mgr.icp_debug_clk &&
+	if (icp_hw_mgr.icp_debug_clk &&
 		icp_hw_mgr.icp_debug_clk != hw_mgr_clk_info->curr_clk) {
 		hw_mgr_clk_info->base_clk = icp_hw_mgr.icp_debug_clk;
 		hw_mgr_clk_info->curr_clk = icp_hw_mgr.icp_debug_clk;
@@ -1187,9 +1161,14 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 				CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 		}
 
-		if (cam_icp_validate_bw_path_idx(path_index,
-			ctx_data->clk_info.axi_path[i].path_data_type))
+		if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
+			CAM_WARN(CAM_PERF,
+				"Invalid path %d, start offset=%d, max=%d",
+				ctx_data->clk_info.axi_path[i].path_data_type,
+				CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+				CAM_ICP_MAX_PER_PATH_VOTES);
 			continue;
+		}
 
 		hw_mgr_clk_info->axi_path[path_index].camnoc_bw -=
 			ctx_data->clk_info.axi_path[i].camnoc_bw;
@@ -1226,9 +1205,14 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 				CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 		}
 
-		if (cam_icp_validate_bw_path_idx(path_index,
-			ctx_data->clk_info.axi_path[i].path_data_type))
+		if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
+			CAM_WARN(CAM_PERF,
+				"Invalid path %d, start offset=%d, max=%d",
+				ctx_data->clk_info.axi_path[i].path_data_type,
+				CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+				CAM_ICP_MAX_PER_PATH_VOTES);
 			continue;
+		}
 
 		hw_mgr_clk_info->axi_path[path_index].path_data_type =
 			ctx_data->clk_info.axi_path[i].path_data_type;
@@ -1479,18 +1463,10 @@ static int cam_icp_update_clk_rate(struct cam_icp_hw_mgr *hw_mgr,
 		dev_intf = bps_dev_intf;
 		curr_clk_rate = hw_mgr->clk_info[ICP_CLK_HW_BPS].curr_clk;
 		id = CAM_ICP_BPS_CMD_UPDATE_CLK;
-		cam_cpas_notify_event("Before BPS Clk Update",
-			hw_mgr->clk_info[ICP_CLK_HW_BPS].prev_clk);
-		hw_mgr->clk_info[ICP_CLK_HW_BPS].prev_clk = curr_clk_rate;
-		cam_cpas_notify_event("After BPS Clk Update", curr_clk_rate);
 	} else {
 		dev_intf = ipe0_dev_intf;
 		curr_clk_rate = hw_mgr->clk_info[ICP_CLK_HW_IPE].curr_clk;
 		id = CAM_ICP_IPE_CMD_UPDATE_CLK;
-		cam_cpas_notify_event("Before IPE Clk Update",
-			hw_mgr->clk_info[ICP_CLK_HW_IPE].prev_clk);
-		hw_mgr->clk_info[ICP_CLK_HW_IPE].prev_clk = curr_clk_rate;
-		cam_cpas_notify_event("After IPE Clk Update", curr_clk_rate);
 	}
 
 	CAM_DBG(CAM_PERF, "clk_rate %u for dev_type %d", curr_clk_rate,
@@ -2676,8 +2652,9 @@ static int32_t cam_icp_mgr_process_msg(void *priv, void *data)
 
 	cam_icp_mgr_process_dbg_buf(icp_hw_mgr.icp_dbg_lvl);
 
-	if (task_data->recover) {
-		CAM_ERR_RATE_LIMIT(CAM_ICP, "issuing device recovery...");
+	if ((task_data->irq_status & A5_WDT_0) ||
+		(task_data->irq_status & A5_WDT_1)) {
+		CAM_ERR_RATE_LIMIT(CAM_ICP, "watch dog interrupt from A5");
 
 		rc = cam_icp_mgr_trigger_recovery(hw_mgr);
 	}
@@ -2685,9 +2662,9 @@ static int32_t cam_icp_mgr_process_msg(void *priv, void *data)
 	return rc;
 }
 
-static int32_t cam_icp_hw_mgr_cb(void *data, bool recover)
+int32_t cam_icp_hw_mgr_cb(uint32_t irq_status, void *data)
 {
-	int rc = 0;
+	int32_t rc = 0;
 	unsigned long flags;
 	struct cam_icp_hw_mgr *hw_mgr = data;
 	struct crm_workq_task *task;
@@ -2708,7 +2685,7 @@ static int32_t cam_icp_hw_mgr_cb(void *data, bool recover)
 
 	task_data = (struct hfi_msg_work_data *)task->payload;
 	task_data->data = hw_mgr;
-	task_data->recover = recover;
+	task_data->irq_status = irq_status;
 	task_data->type = ICP_WORKQ_TASK_MSG_TYPE;
 	task->process_cb = cam_icp_mgr_process_msg;
 	rc = cam_req_mgr_workq_enqueue_task(task, &icp_hw_mgr,
@@ -2718,49 +2695,21 @@ static int32_t cam_icp_hw_mgr_cb(void *data, bool recover)
 	return rc;
 }
 
-static void cam_icp_free_fw_mem(void)
-{
-	/* Skip freeing FW memory if not allocated */
-	if (icp_hw_mgr.icp_use_pil)
-		return;
-
-	cam_smmu_dealloc_firmware(icp_hw_mgr.iommu_hdl);
-}
-
 static void cam_icp_free_hfi_mem(void)
 {
 	int rc;
-	struct cam_smmu_region_info fwuncached_region_info;
-	bool fwuncached_region_exists = false;
 
-	cam_icp_free_fw_mem();
-
-	rc = cam_smmu_get_region_info(icp_hw_mgr.iommu_hdl,
-		CAM_SMMU_REGION_FWUNCACHED,
-		&fwuncached_region_info);
-	if (!rc)
-		fwuncached_region_exists = true;
-
-	if (fwuncached_region_exists) {
-		rc = cam_mem_mgr_free_memory_region(
-			&icp_hw_mgr.hfi_mem.fw_uncached);
-		if (rc)
-			CAM_ERR(CAM_ICP,
-				"failed to unreserve fwuncached region");
-	} else {
-		rc = cam_mem_mgr_free_memory_region(
-			&icp_hw_mgr.hfi_mem.sec_heap);
-		if (rc)
-			CAM_ERR(CAM_ICP, "failed to unreserve sec heap");
-
-		cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.qtbl);
-		cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.cmd_q);
-		cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.msg_q);
-		cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.dbg_q);
-		cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.sfr_buf);
-	}
+	cam_smmu_dealloc_firmware(icp_hw_mgr.iommu_hdl);
+	rc = cam_mem_mgr_free_memory_region(&icp_hw_mgr.hfi_mem.sec_heap);
+	if (rc)
+		CAM_ERR(CAM_ICP, "failed to unreserve sec heap");
 
 	cam_smmu_dealloc_qdss(icp_hw_mgr.iommu_hdl);
+	cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.qtbl);
+	cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.cmd_q);
+	cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.msg_q);
+	cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.dbg_q);
+	cam_mem_mgr_release_mem(&icp_hw_mgr.hfi_mem.sfr_buf);
 }
 
 static int cam_icp_alloc_secheap_mem(struct cam_mem_mgr_memory_desc *secheap)
@@ -2856,9 +2805,6 @@ static int cam_icp_allocate_fw_mem(void)
 	size_t len;
 	dma_addr_t iova;
 
-	if (icp_hw_mgr.icp_use_pil)
-		return 0;
-
 	rc = cam_smmu_alloc_firmware(icp_hw_mgr.iommu_hdl,
 		&iova, &kvaddr, &len);
 	if (rc)
@@ -2920,8 +2866,6 @@ static int cam_icp_get_io_mem_info(void)
 static int cam_icp_allocate_hfi_mem(void)
 {
 	int rc;
-	struct cam_smmu_region_info fwuncached_region_info;
-	bool fwuncached_region_exists = false;
 
 	rc = cam_smmu_get_region_info(icp_hw_mgr.iommu_hdl,
 		CAM_SMMU_REGION_SHARED,
@@ -2943,180 +2887,46 @@ static int cam_icp_allocate_hfi_mem(void)
 		goto fw_alloc_failed;
 	}
 
-	rc = cam_smmu_get_region_info(icp_hw_mgr.iommu_hdl,
-		CAM_SMMU_REGION_FWUNCACHED,
-		&fwuncached_region_info);
-	if (!rc)
-		fwuncached_region_exists = true;
-
-	if (fwuncached_region_exists) {
-		struct cam_mem_mgr_request_desc alloc;
-		struct cam_mem_mgr_memory_desc out;
-		uint32_t offset;
-		uint64_t size;
-
-		memset(&alloc, 0, sizeof(alloc));
-		memset(&out, 0, sizeof(out));
-
-		alloc.size = fwuncached_region_info.iova_len;
-		alloc.align = 0;
-		alloc.flags = CAM_MEM_FLAG_KMD_ACCESS;
-		alloc.smmu_hdl = icp_hw_mgr.iommu_hdl;
-		rc = cam_mem_mgr_reserve_memory_region(&alloc,
-			CAM_SMMU_REGION_FWUNCACHED,
-			&out);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to reserve secheap memory");
-			goto qtbl_alloc_failed;
-		}
-
-		icp_hw_mgr.hfi_mem.fw_uncached = out;
-
-		offset = 0;
-
-		size = SZ_1M;
-		icp_hw_mgr.hfi_mem.sec_heap.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.sec_heap.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.sec_heap.len        = size;
-		icp_hw_mgr.hfi_mem.sec_heap.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.sec_heap.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.sec_heap.region     = out.region;
-		offset += (uint32_t)size;
-
-		size = SZ_1M;
-		icp_hw_mgr.hfi_mem.qtbl.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.qtbl.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.qtbl.len        = size;
-		icp_hw_mgr.hfi_mem.qtbl.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.qtbl.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.qtbl.region     = out.region;
-		offset += (uint32_t)size;
-
-		size = SZ_1M;
-		icp_hw_mgr.hfi_mem.cmd_q.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.cmd_q.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.cmd_q.len        = size;
-		icp_hw_mgr.hfi_mem.cmd_q.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.cmd_q.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.cmd_q.region     = out.region;
-		offset += (uint32_t)size;
-
-		size = SZ_1M;
-		icp_hw_mgr.hfi_mem.msg_q.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.msg_q.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.msg_q.len        = size;
-		icp_hw_mgr.hfi_mem.msg_q.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.msg_q.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.msg_q.region     = out.region;
-		offset += (uint32_t)size;
-
-		size = SZ_1M;
-		icp_hw_mgr.hfi_mem.dbg_q.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.dbg_q.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.dbg_q.len        = size;
-		icp_hw_mgr.hfi_mem.dbg_q.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.dbg_q.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.dbg_q.region     = out.region;
-		offset += (uint32_t)size;
-
-		size = SZ_8K;
-		icp_hw_mgr.hfi_mem.sfr_buf.iova       = out.iova + offset;
-		icp_hw_mgr.hfi_mem.sfr_buf.kva        = out.kva + offset;
-		icp_hw_mgr.hfi_mem.sfr_buf.len        = size;
-		icp_hw_mgr.hfi_mem.sfr_buf.smmu_hdl   = out.smmu_hdl;
-		icp_hw_mgr.hfi_mem.sfr_buf.mem_handle = out.mem_handle;
-		icp_hw_mgr.hfi_mem.sfr_buf.region     = out.region;
-		offset += (uint32_t)size;
-
-		if (offset > out.len) {
-			CAM_ERR(CAM_ICP,
-				"FW uncached region size %lld not enough, required %lld",
-				offset, out.len);
-			cam_mem_mgr_free_memory_region(
-				&icp_hw_mgr.hfi_mem.fw_uncached);
-			goto qtbl_alloc_failed;
-		}
-	} else {
-		rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.qtbl);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate qtbl memory");
-			goto qtbl_alloc_failed;
-		}
-
-		rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.cmd_q);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate cmd q memory");
-			goto cmd_q_alloc_failed;
-		}
-
-		rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.msg_q);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate msg q memory");
-			goto msg_q_alloc_failed;
-		}
-
-		rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.dbg_q);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate dbg q memory");
-			goto dbg_q_alloc_failed;
-		}
-
-		rc = cam_icp_alloc_sfr_mem(&icp_hw_mgr.hfi_mem.sfr_buf);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate sfr buffer");
-			goto sfr_buf_alloc_failed;
-		}
-
-		rc = cam_icp_alloc_secheap_mem(&icp_hw_mgr.hfi_mem.sec_heap);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Unable to allocate sec heap memory");
-			goto sec_heap_alloc_failed;
-		}
+	rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.qtbl);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate qtbl memory");
+		goto qtbl_alloc_failed;
 	}
 
-	CAM_DBG(CAM_ICP, "Shared Region [0x%x %lld] FW Uncached Region [0x%x %lld]",
-		icp_hw_mgr.hfi_mem.shmem.iova_start,
-		icp_hw_mgr.hfi_mem.shmem.iova_len,
-		fwuncached_region_info.iova_start,
-		fwuncached_region_info.iova_len);
+	rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.cmd_q);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate cmd q memory");
+		goto cmd_q_alloc_failed;
+	}
 
-	CAM_DBG(CAM_ICP,
-		"FwUncached[0x%x %p %lld] QTbl[0x%x %p %lld] CmdQ[0x%x %p %lld] MsgQ[0x%x %p %lld]",
-		icp_hw_mgr.hfi_mem.fw_uncached.iova,
-		icp_hw_mgr.hfi_mem.fw_uncached.kva,
-		icp_hw_mgr.hfi_mem.fw_uncached.len,
-		icp_hw_mgr.hfi_mem.qtbl.iova,
-		icp_hw_mgr.hfi_mem.qtbl.kva,
-		icp_hw_mgr.hfi_mem.qtbl.len,
-		icp_hw_mgr.hfi_mem.cmd_q.iova,
-		icp_hw_mgr.hfi_mem.cmd_q.kva,
-		icp_hw_mgr.hfi_mem.cmd_q.len,
-		icp_hw_mgr.hfi_mem.msg_q.iova,
-		icp_hw_mgr.hfi_mem.msg_q.kva,
-		icp_hw_mgr.hfi_mem.msg_q.len);
+	rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.msg_q);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate msg q memory");
+		goto msg_q_alloc_failed;
+	}
 
-	CAM_DBG(CAM_ICP,
-		"DbgQ[0x%x %p %lld] SFR[0x%x %p %lld] SecHeap[0x%x %p %lld]",
-		icp_hw_mgr.hfi_mem.dbg_q.iova,
-		icp_hw_mgr.hfi_mem.dbg_q.kva,
-		icp_hw_mgr.hfi_mem.dbg_q.len,
-		icp_hw_mgr.hfi_mem.sfr_buf.iova,
-		icp_hw_mgr.hfi_mem.sfr_buf.kva,
-		icp_hw_mgr.hfi_mem.sfr_buf.len,
-		icp_hw_mgr.hfi_mem.sec_heap.iova,
-		icp_hw_mgr.hfi_mem.sec_heap.kva,
-		icp_hw_mgr.hfi_mem.sec_heap.len);
+	rc = cam_icp_alloc_shared_mem(&icp_hw_mgr.hfi_mem.dbg_q);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate dbg q memory");
+		goto dbg_q_alloc_failed;
+	}
+
+	rc = cam_icp_alloc_sfr_mem(&icp_hw_mgr.hfi_mem.sfr_buf);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate sfr buffer");
+		goto sfr_buf_alloc_failed;
+	}
+
+	rc = cam_icp_alloc_secheap_mem(&icp_hw_mgr.hfi_mem.sec_heap);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Unable to allocate sec heap memory");
+		goto sec_heap_alloc_failed;
+	}
 
 	rc = cam_icp_get_io_mem_info();
 	if (rc) {
 		CAM_ERR(CAM_ICP, "Unable to get I/O region info");
-		if (fwuncached_region_exists) {
-			cam_mem_mgr_free_memory_region(
-				&icp_hw_mgr.hfi_mem.fw_uncached);
-			goto qtbl_alloc_failed;
-		} else {
-			goto get_io_mem_failed;
-		}
+		goto get_io_mem_failed;
 	}
 
 	return rc;
@@ -3135,7 +2945,7 @@ cmd_q_alloc_failed:
 qtbl_alloc_failed:
 	cam_smmu_dealloc_qdss(icp_hw_mgr.iommu_hdl);
 fw_alloc_failed:
-	cam_icp_free_fw_mem();
+	cam_smmu_dealloc_firmware(icp_hw_mgr.iommu_hdl);
 	return rc;
 }
 
@@ -3181,9 +2991,8 @@ static int cam_icp_mgr_send_pc_prep(struct cam_icp_hw_mgr *hw_mgr)
 		return rc;
 
 	CAM_DBG(CAM_ICP, "Wait for PC_PREP_DONE Message\n");
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&icp_hw_mgr.icp_complete,
-			msecs_to_jiffies((timeout)));
+	rem_jiffies = wait_for_completion_timeout(&icp_hw_mgr.icp_complete,
+		msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
 		CAM_ERR(CAM_ICP, "PC_PREP response timed out %d\n", rc);
@@ -3259,19 +3068,14 @@ static int cam_icp_mgr_hw_close_k(void *hw_priv, void *hw_close_args)
 static int cam_icp_mgr_proc_resume(struct cam_icp_hw_mgr *hw_mgr)
 {
 	struct cam_hw_intf *icp_dev_intf = hw_mgr->icp_dev_intf;
-	int rc;
 
 	if (!icp_dev_intf)
 		return -EINVAL;
 
-	rc = icp_dev_intf->hw_ops.process_cmd(icp_dev_intf->hw_priv,
-					CAM_ICP_CMD_POWER_RESUME,
-					&hw_mgr->icp_jtag_debug,
-					sizeof(hw_mgr->icp_jtag_debug));
-	if (!rc)
-		hw_mgr->icp_resumed = true;
-
-	return rc;
+	return icp_dev_intf->hw_ops.process_cmd(icp_dev_intf->hw_priv,
+						CAM_ICP_CMD_POWER_RESUME,
+						&hw_mgr->icp_jtag_debug,
+						sizeof(hw_mgr->icp_jtag_debug));
 }
 
 static void cam_icp_mgr_proc_suspend(struct cam_icp_hw_mgr *hw_mgr)
@@ -3284,8 +3088,6 @@ static void cam_icp_mgr_proc_suspend(struct cam_icp_hw_mgr *hw_mgr)
 	icp_dev_intf->hw_ops.process_cmd(icp_dev_intf->hw_priv,
 					CAM_ICP_CMD_POWER_COLLAPSE,
 					NULL, 0);
-
-	hw_mgr->icp_resumed = false;
 }
 
 static int __power_collapse(struct cam_icp_hw_mgr *hw_mgr)
@@ -3323,102 +3125,6 @@ static int cam_icp_mgr_icp_power_collapse(struct cam_icp_hw_mgr *hw_mgr)
 	CAM_DBG(CAM_PERF, "EXIT");
 
 	return rc;
-}
-
-static int cam_icp_mgr_proc_boot(struct cam_icp_hw_mgr *hw_mgr)
-{
-	struct cam_hw_intf *icp_dev_intf = hw_mgr->icp_dev_intf;
-	struct cam_icp_boot_args args;
-	int rc;
-
-	if (!icp_dev_intf) {
-		CAM_ERR(CAM_ICP, "invalid ICP device interface");
-		return -EINVAL;
-	}
-
-	if (!hw_mgr->icp_use_pil) {
-		/* We handle the iommu mapping */
-		args.firmware.iova = hw_mgr->hfi_mem.fw_buf.iova;
-		args.firmware.kva = hw_mgr->hfi_mem.fw_buf.kva;
-		args.firmware.len = hw_mgr->hfi_mem.fw_buf.len;
-		args.use_sec_pil = false;
-	} else {
-		args.use_sec_pil = true;
-	}
-
-	args.irq_cb.data = hw_mgr;
-	args.irq_cb.cb = cam_icp_hw_mgr_cb;
-
-	args.debug_enabled = hw_mgr->icp_jtag_debug;
-
-	rc = icp_dev_intf->hw_ops.process_cmd(
-			icp_dev_intf->hw_priv,
-			CAM_ICP_CMD_PROC_BOOT,
-			&args, sizeof(args));
-	if (!rc)
-		hw_mgr->icp_resumed = true;
-	else
-		CAM_ERR(CAM_ICP, "ICP processor boot failed rc=%d", rc);
-
-	return rc;
-}
-
-static int __resume_and_idle(struct cam_icp_hw_mgr *hw_mgr)
-{
-	struct cam_hw_intf *icp_dev_intf = hw_mgr->icp_dev_intf;
-	int rc;
-
-	rc = icp_dev_intf->hw_ops.init(icp_dev_intf->hw_priv, NULL, 0);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "icp hw init failed rc=%d", rc);
-		return rc;
-	}
-
-	rc = cam_icp_mgr_proc_resume(hw_mgr);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "icp resume failed rc=%d", rc);
-		goto out_deinit;
-	}
-
-	if (hw_mgr->icp_pc_flag) {
-		rc = cam_icp_mgr_send_pc_prep(hw_mgr);
-		if (rc) {
-			CAM_ERR(CAM_ICP,
-				"send power collapse prep failed rc=%d",
-				rc);
-			goto out_collapse;
-		}
-	}
-
-	return 0;
-
-out_collapse:
-	cam_icp_mgr_proc_suspend(hw_mgr);
-out_deinit:
-	icp_dev_intf->hw_ops.deinit(icp_dev_intf->hw_priv, NULL, 0);
-	return rc;
-}
-
-static void cam_icp_mgr_proc_shutdown(struct cam_icp_hw_mgr *hw_mgr)
-{
-	struct cam_hw_intf *icp_dev_intf = hw_mgr->icp_dev_intf;
-
-	if (!icp_dev_intf) {
-		CAM_ERR(CAM_ICP, "invalid ICP device interface");
-		return;
-	}
-
-	if (!hw_mgr->icp_resumed && __resume_and_idle(hw_mgr))
-		return;
-
-	icp_dev_intf->hw_ops.process_cmd(
-			icp_dev_intf->hw_priv,
-			CAM_ICP_CMD_PROC_SHUTDOWN,
-			NULL, 0);
-
-	icp_dev_intf->hw_ops.deinit(icp_dev_intf->hw_priv, NULL, 0);
-
-	hw_mgr->icp_resumed = false;
 }
 
 static int cam_icp_mgr_hfi_resume(struct cam_icp_hw_mgr *hw_mgr)
@@ -3492,9 +3198,6 @@ static int cam_icp_mgr_hfi_resume(struct cam_icp_hw_mgr *hw_mgr)
 		hfi_mem.io_mem2.len = 0x0;
 	}
 
-	hfi_mem.fw_uncached.iova = icp_hw_mgr.hfi_mem.fw_uncached.iova;
-	hfi_mem.fw_uncached.len = icp_hw_mgr.hfi_mem.fw_uncached.len;
-
 	CAM_DBG(CAM_ICP,
 		"IO region1 IOVA = %X length = %lld, IO region2 IOVA = %X length = %lld",
 		hfi_mem.io_mem.iova,
@@ -3515,7 +3218,7 @@ static int cam_icp_retry_wait_for_abort(
 	CAM_WARN(CAM_ICP, "FW timeout in abort ctx: %u retry_left: %d",
 		ctx_data->ctx_id, retry_cnt);
 	while (retry_cnt > 0) {
-		rem_jiffies = cam_common_wait_for_completion_timeout(
+		rem_jiffies = wait_for_completion_timeout(
 			&ctx_data->wait_complete,
 			msecs_to_jiffies((timeout)));
 		if (!rem_jiffies) {
@@ -3627,8 +3330,7 @@ static int cam_icp_mgr_abort_handle(
 	}
 	CAM_DBG(CAM_ICP, "fw_handle = %x ctx_data = %pK",
 		ctx_data->fw_handle, ctx_data);
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
 			msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = cam_icp_retry_wait_for_abort(ctx_data);
@@ -3686,8 +3388,7 @@ static int cam_icp_mgr_destroy_handle(
 	}
 	CAM_DBG(CAM_ICP, "fw_handle = %x ctx_data = %pK",
 		ctx_data->fw_handle, ctx_data);
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
 			msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
@@ -3779,10 +3480,12 @@ static int cam_icp_mgr_hw_close(void *hw_priv, void *hw_close_args)
 {
 	struct cam_icp_hw_mgr *hw_mgr = hw_priv;
 	struct cam_hw_intf *icp_dev_intf = NULL;
+	struct cam_icp_set_irq_cb irq_cb;
+	struct cam_icp_a5_set_fw_buf_info fw_buf_info;
 	int rc = 0;
 
 	CAM_DBG(CAM_ICP, "E");
-	if (!hw_mgr->icp_booted) {
+	if (hw_mgr->fw_download == false) {
 		CAM_DBG(CAM_ICP, "hw mgr is already closed");
 		return 0;
 	}
@@ -3793,12 +3496,30 @@ static int cam_icp_mgr_hw_close(void *hw_priv, void *hw_close_args)
 		return -EINVAL;
 	}
 
-	cam_icp_mgr_proc_shutdown(hw_mgr);
+	fw_buf_info.kva = 0;
+	fw_buf_info.iova = 0;
+	fw_buf_info.len = 0;
+	rc = icp_dev_intf->hw_ops.process_cmd(
+		icp_dev_intf->hw_priv,
+		CAM_ICP_CMD_SET_FW_BUF,
+		&fw_buf_info,
+		sizeof(fw_buf_info));
+	if (rc)
+		CAM_ERR(CAM_ICP, "nullify the fw buf failed");
 
 	cam_hfi_deinit();
-	cam_icp_free_hfi_mem();
 
-	hw_mgr->icp_booted = false;
+	irq_cb.icp_hw_mgr_cb = NULL;
+	irq_cb.data = NULL;
+	rc = icp_dev_intf->hw_ops.process_cmd(
+		icp_dev_intf->hw_priv,
+		CAM_ICP_SET_IRQ_CB,
+		&irq_cb, sizeof(irq_cb));
+	if (rc)
+		CAM_ERR(CAM_ICP, "deregister irq call back failed");
+
+	cam_icp_free_hfi_mem();
+	hw_mgr->fw_download = false;
 
 	CAM_DBG(CAM_ICP, "Exit");
 	return rc;
@@ -3855,6 +3576,49 @@ bps_dev_init_failed:
 	icp_dev_intf->hw_ops.deinit(icp_dev_intf->hw_priv, NULL, 0);
 icp_dev_init_failed:
 	return rc;
+}
+
+static int cam_icp_mgr_fw_download(struct cam_icp_hw_mgr *hw_mgr)
+{
+	int rc;
+	struct cam_hw_intf *icp_dev_intf = NULL;
+	struct cam_icp_set_irq_cb irq_cb;
+	struct cam_icp_a5_set_fw_buf_info fw_buf_info;
+
+	icp_dev_intf = hw_mgr->icp_dev_intf;
+	if (!icp_dev_intf) {
+		CAM_ERR(CAM_ICP, "ICP device interface is invalid");
+		return -EINVAL;
+	}
+
+	irq_cb.icp_hw_mgr_cb = cam_icp_hw_mgr_cb;
+	irq_cb.data = hw_mgr;
+	rc = icp_dev_intf->hw_ops.process_cmd(
+		icp_dev_intf->hw_priv,
+		CAM_ICP_SET_IRQ_CB,
+		&irq_cb, sizeof(irq_cb));
+	if (rc)
+		return rc;
+
+	fw_buf_info.kva = icp_hw_mgr.hfi_mem.fw_buf.kva;
+	fw_buf_info.iova = icp_hw_mgr.hfi_mem.fw_buf.iova;
+	fw_buf_info.len = icp_hw_mgr.hfi_mem.fw_buf.len;
+
+	rc = icp_dev_intf->hw_ops.process_cmd(
+		icp_dev_intf->hw_priv,
+		CAM_ICP_CMD_SET_FW_BUF,
+		&fw_buf_info, sizeof(fw_buf_info));
+	if (rc)
+		return rc;
+
+	rc = icp_dev_intf->hw_ops.process_cmd(
+		icp_dev_intf->hw_priv,
+		CAM_ICP_CMD_FW_DOWNLOAD,
+		NULL, 0);
+	if (rc)
+		return rc;
+
+	return cam_icp_mgr_proc_resume(hw_mgr);
 }
 
 static int cam_icp_mgr_hfi_init(struct cam_icp_hw_mgr *hw_mgr)
@@ -3927,13 +3691,7 @@ static int cam_icp_mgr_hfi_init(struct cam_icp_hw_mgr *hw_mgr)
 		hfi_mem.io_mem2.len = 0x0;
 	}
 
-	hfi_mem.fw_uncached.iova = icp_hw_mgr.hfi_mem.fw_uncached.iova;
-	hfi_mem.fw_uncached.len = icp_hw_mgr.hfi_mem.fw_uncached.len;
-
-	if (icp_dev_intf->hw_type == CAM_ICP_DEV_LX7)
-		hfi_ops = &hfi_lx7_ops;
-	else
-		hfi_ops = &hfi_a5_ops;
+	hfi_ops = &hfi_a5_ops;
 
 	return cam_hfi_init(&hfi_mem, hfi_ops, icp_dev, 0);
 }
@@ -3957,9 +3715,8 @@ static int cam_icp_mgr_send_fw_init(struct cam_icp_hw_mgr *hw_mgr)
 	if (rc)
 		return rc;
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&icp_hw_mgr.icp_complete,
-			msecs_to_jiffies((timeout)));
+	rem_jiffies = wait_for_completion_timeout(&icp_hw_mgr.icp_complete,
+		msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
 		CAM_ERR(CAM_ICP, "FW response timed out %d", rc);
@@ -4013,9 +3770,11 @@ static int cam_icp_mgr_icp_resume(struct cam_icp_hw_mgr *hw_mgr)
 		return -EINVAL;
 	}
 
-	if (!hw_mgr->icp_booted) {
-		CAM_DBG(CAM_ICP, "booting ICP processor");
-		return cam_icp_mgr_hw_open_k(hw_mgr, &downloadFromResume);
+	if (hw_mgr->fw_download  == false) {
+		CAM_DBG(CAM_ICP, "Downloading FW");
+		rc = cam_icp_mgr_hw_open_k(hw_mgr, &downloadFromResume);
+		CAM_DBG(CAM_ICP, "FW Download Done Exit");
+		return rc;
 	}
 
 	rc = icp_dev_intf->hw_ops.init(icp_dev_intf->hw_priv, NULL, 0);
@@ -4052,8 +3811,8 @@ static int cam_icp_mgr_hw_open(void *hw_mgr_priv, void *download_fw_args)
 		return -EINVAL;
 	}
 
-	if (hw_mgr->icp_booted) {
-		CAM_DBG(CAM_ICP, "ICP already booted");
+	if (hw_mgr->fw_download) {
+		CAM_DBG(CAM_ICP, "FW already downloaded");
 		return rc;
 	}
 
@@ -4070,9 +3829,9 @@ static int cam_icp_mgr_hw_open(void *hw_mgr_priv, void *download_fw_args)
 	if (rc)
 		goto dev_init_fail;
 
-	rc = cam_icp_mgr_proc_boot(hw_mgr);
+	rc = cam_icp_mgr_fw_download(hw_mgr);
 	if (rc)
-		goto boot_failed;
+		goto fw_download_failed;
 
 	rc = cam_icp_mgr_hfi_init(hw_mgr);
 	if (rc)
@@ -4083,7 +3842,7 @@ static int cam_icp_mgr_hw_open(void *hw_mgr_priv, void *download_fw_args)
 		goto fw_init_failed;
 
 	hw_mgr->ctxt_cnt = 0;
-	hw_mgr->icp_booted = true;
+	hw_mgr->fw_download = true;
 	atomic_set(&hw_mgr->recovery, 0);
 
 	CAM_INFO(CAM_ICP, "FW download done successfully");
@@ -4109,8 +3868,8 @@ static int cam_icp_mgr_hw_open(void *hw_mgr_priv, void *download_fw_args)
 fw_init_failed:
 	cam_hfi_deinit();
 hfi_init_failed:
-	cam_icp_mgr_proc_shutdown(hw_mgr);
-boot_failed:
+	cam_icp_mgr_proc_suspend(hw_mgr);
+fw_download_failed:
 	cam_icp_mgr_device_deinit(hw_mgr);
 dev_init_fail:
 	cam_icp_free_hfi_mem();
@@ -4224,9 +3983,8 @@ static int cam_icp_mgr_send_config_io(struct cam_icp_hw_ctx_data *ctx_data,
 		return rc;
 	}
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
-			msecs_to_jiffies((timeout)));
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
+		msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		/* send specific error for io config failure */
 		rc = -EREMOTEIO;
@@ -4322,8 +4080,6 @@ static int cam_icp_mgr_config_hw(void *hw_mgr_priv, void *config_hw_args)
 		CAM_WARN(CAM_ICP,
 			"Anomaly submitting flushed req %llu [last_flush %llu] in ctx %u",
 			req_id, ctx_data->last_flush_req, ctx_data->ctx_id);
-
-	cam_cpas_notify_event(ctx_data->ctx_id_string, req_id);
 
 	rc = cam_icp_mgr_enqueue_config(hw_mgr, config_args);
 	if (rc)
@@ -4682,9 +4438,8 @@ static int cam_icp_process_stream_settings(
 	CAM_DBG(CAM_ICP, "Sent FW %s cmd",
 		map_unmap ? "Map" : "Unmap");
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
-			msecs_to_jiffies((timeout)));
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
+		msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
 		CAM_ERR(CAM_ICP, "FW response timed out %d", rc);
@@ -5400,9 +5155,8 @@ static int cam_icp_mgr_enqueue_abort(
 	cam_req_mgr_workq_enqueue_task(task, &icp_hw_mgr,
 		CRM_TASK_PRIORITY_0);
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
-			msecs_to_jiffies((timeout)));
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
+		msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = cam_icp_retry_wait_for_abort(ctx_data);
 		if (rc) {
@@ -5682,8 +5436,7 @@ static int cam_icp_mgr_create_handle(uint32_t dev_type,
 	if (rc)
 		return rc;
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
 			msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
@@ -5730,8 +5483,7 @@ static int cam_icp_mgr_send_ping(struct cam_icp_hw_ctx_data *ctx_data)
 	if (rc)
 		return rc;
 
-	rem_jiffies = cam_common_wait_for_completion_timeout(
-			&ctx_data->wait_complete,
+	rem_jiffies = wait_for_completion_timeout(&ctx_data->wait_complete,
 			msecs_to_jiffies((timeout)));
 	if (!rem_jiffies) {
 		rc = -ETIMEDOUT;
@@ -5974,14 +5726,6 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 
 	ctx_data->context_priv = args->context_data;
 	args->ctxt_to_hw_map = ctx_data;
-	args->hw_mgr_ctx_id = ctx_data->ctx_id;
-
-	snprintf(ctx_data->ctx_id_string, sizeof(ctx_data->ctx_id_string),
-		"%s_ctx[%d]_hwmgrctx[%d]_Submit",
-		cam_icp_dev_type_to_name(
-		ctx_data->icp_dev_acquire_info->dev_type),
-		args->ctx_id,
-		ctx_data->ctx_id);
 
 	bitmap_size = BITS_TO_LONGS(CAM_FRAME_CMD_MAX) * sizeof(long);
 	ctx_data->hfi_frame_process.bitmap =
@@ -6094,155 +5838,135 @@ end:
 	return rc;
 }
 
-static int cam_icp_mgr_alloc_devs(struct device_node *np)
+static int cam_icp_mgr_alloc_devs(struct device_node *of_node)
 {
-	struct cam_hw_intf **devices;
-	int rc, icp_hw_type;
-	uint32_t num;
+	int rc;
+	uint32_t num_dev;
 
-	memset(icp_hw_mgr.devices, 0, sizeof(icp_hw_mgr.devices));
-
-	if (!of_property_read_u32(np, "num-a5", &num)) {
-		icp_hw_type = CAM_ICP_DEV_A5;
-	} else if (!of_property_read_u32(np, "num-lx7", &num)) {
-		icp_hw_type = CAM_ICP_DEV_LX7;
-	} else {
-		CAM_ERR(CAM_ICP, "missing processor device num prop");
-		return -ENODEV;
-	}
-
-	devices = kcalloc(num, sizeof(*devices), GFP_KERNEL);
-	if (!devices) {
-		CAM_ERR(CAM_ICP, "icp device allocation failed");
-		return -ENOMEM;
-	}
-
-	CAM_DBG(CAM_ICP, "allocated device iface for %s",
-		icp_hw_type == CAM_ICP_DEV_A5 ? "A5" : "LX7");
-	icp_hw_mgr.devices[icp_hw_type] = devices;
-
-	rc = of_property_read_u32(np, "num-ipe", &num);
+	rc = of_property_read_u32(of_node, "num-a5", &num_dev);
 	if (rc) {
-		CAM_ERR(CAM_ICP, "number of ipe devices not found rc=%d", rc);
-		goto free_icp;
+		CAM_ERR(CAM_ICP, "getting num of a5 failed");
+		goto num_a5_failed;
+	}
+
+	icp_hw_mgr.devices[CAM_ICP_DEV_A5] = kzalloc(
+		sizeof(struct cam_hw_intf *) * num_dev, GFP_KERNEL);
+	if (!icp_hw_mgr.devices[CAM_ICP_DEV_A5]) {
+		rc = -ENOMEM;
+		CAM_ERR(CAM_ICP, "a5 allocation fail: rc = %d", rc);
+		goto num_a5_failed;
+	}
+
+	rc = of_property_read_u32(of_node, "num-ipe", &num_dev);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "getting number of ipe dev nodes failed");
+		goto num_ipe_failed;
 	}
 
 	if (!icp_hw_mgr.ipe1_enable)
-		num = 1;
+		num_dev = 1;
 
-	devices = kcalloc(num, sizeof(*devices), GFP_KERNEL);
-	if (!devices) {
-		CAM_ERR(CAM_ICP, "ipe device allocation failed");
-		goto free_icp;
+	icp_hw_mgr.devices[CAM_ICP_DEV_IPE] = kcalloc(num_dev,
+		sizeof(struct cam_hw_intf *), GFP_KERNEL);
+	if (!icp_hw_mgr.devices[CAM_ICP_DEV_IPE]) {
+		rc = -ENOMEM;
+		CAM_ERR(CAM_ICP, "ipe device allocation fail : rc= %d", rc);
+		goto num_ipe_failed;
 	}
 
-	icp_hw_mgr.devices[CAM_ICP_DEV_IPE] = devices;
-
-	rc = of_property_read_u32(np, "num-bps", &num);
+	rc = of_property_read_u32(of_node, "num-bps", &num_dev);
 	if (rc) {
-		CAM_ERR(CAM_ICP, "number of bps devices not found rc=%d", rc);
-		goto free_ipe;
+		CAM_ERR(CAM_ICP, "read num bps devices failed");
+		goto num_bps_failed;
+	}
+	icp_hw_mgr.devices[CAM_ICP_DEV_BPS] = kcalloc(num_dev,
+		sizeof(struct cam_hw_intf *), GFP_KERNEL);
+	if (!icp_hw_mgr.devices[CAM_ICP_DEV_BPS]) {
+		rc = -ENOMEM;
+		CAM_ERR(CAM_ICP, "bps device allocation fail : rc= %d", rc);
+		goto num_bps_failed;
 	}
 
-	devices = kcalloc(num, sizeof(*devices), GFP_KERNEL);
-	if (!devices) {
-		CAM_ERR(CAM_ICP, "bps device allocation failed");
-		goto free_ipe;
-	}
+	icp_hw_mgr.ipe_bps_pc_flag = of_property_read_bool(of_node,
+		"ipe_bps_pc_en");
 
-	icp_hw_mgr.devices[CAM_ICP_DEV_BPS] = devices;
-
-	icp_hw_mgr.ipe_bps_pc_flag = of_property_read_bool(np, "ipe_bps_pc_en");
-	icp_hw_mgr.icp_pc_flag = of_property_read_bool(np, "icp_pc_en");
-	icp_hw_mgr.icp_use_pil = of_property_read_bool(np, "icp_use_pil");
+	icp_hw_mgr.icp_pc_flag = of_property_read_bool(of_node,
+		"icp_pc_en");
 
 	return 0;
-
-free_ipe:
+num_bps_failed:
 	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_IPE]);
-free_icp:
-	kfree(icp_hw_mgr.devices[icp_hw_type]);
-
+num_ipe_failed:
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_A5]);
+num_a5_failed:
 	return rc;
 }
 
-static void cam_icp_mgr_free_devs(void)
+static int cam_icp_mgr_init_devs(struct device_node *of_node)
 {
-	int i;
+	int rc = 0;
+	int count, i;
+	const char *name = NULL;
+	struct device_node *child_node = NULL;
+	struct platform_device *child_pdev = NULL;
+	struct cam_hw_intf *child_dev_intf = NULL;
 
-	for (i = 0; i < CAM_ICP_DEV_MAX; i++)
-		kfree(icp_hw_mgr.devices[i]);
-}
-
-static int cam_icp_mgr_init_devs(struct device_node *np)
-{
-	int rc;
-	int i, count;
-
-	rc = cam_icp_mgr_alloc_devs(np);
+	rc = cam_icp_mgr_alloc_devs(of_node);
 	if (rc) {
-		CAM_ERR(CAM_ICP, "devices allocation failed rc=%d", rc);
+		CAM_ERR(CAM_ICP, "alloc_devs fail : rc = %d", rc);
 		return rc;
 	}
-
-	count = of_property_count_strings(np, "compat-hw-name");
-	if (count < 0) {
-		CAM_ERR(CAM_ICP, "invalid compat-hw-name count=%d", count);
-		rc = count;
-		goto free_devices;
+	count = of_property_count_strings(of_node, "compat-hw-name");
+	if (!count) {
+		CAM_ERR(CAM_ICP, "no compat hw found in dev tree, cnt = %d",
+			count);
+		rc = -EINVAL;
+		goto compat_hw_name_failed;
 	}
 
 	for (i = 0; i < count; i++) {
-		const char *name = NULL;
-		struct platform_device *pdev;
-		struct device_node *node;
-		struct cam_hw_intf *iface;
-
-		rc = of_property_read_string_index(np, "compat-hw-name",
-						i, &name);
+		rc = of_property_read_string_index(of_node, "compat-hw-name",
+			i, &name);
 		if (rc) {
-			CAM_ERR(CAM_ICP,
-				"unable to get property name: idx=%d rc=%d",
-				i, rc);
-			goto free_devices;
+			CAM_ERR(CAM_ICP, "getting dev object name failed");
+			goto compat_hw_name_failed;
 		}
 
-		node = of_find_node_by_name(NULL, name);
-		if (!node) {
-			CAM_ERR(CAM_ICP, "missing node %s", name);
+		child_node = of_find_node_by_name(NULL, name);
+		if (!child_node) {
+			CAM_ERR(CAM_ICP, "Cannot find node in dtsi %s", name);
 			rc = -ENODEV;
-			goto free_devices;
+			goto compat_hw_name_failed;
 		}
 
-		pdev = of_find_device_by_node(node);
-		of_node_put(node);
-		if (!pdev) {
-			CAM_ERR(CAM_ICP,
-				"platform device not found for %s", name);
+		child_pdev = of_find_device_by_node(child_node);
+		if (!child_pdev) {
+			CAM_ERR(CAM_ICP, "failed to find device on bus %s",
+				child_node->name);
 			rc = -ENODEV;
-			goto free_devices;
+			of_node_put(child_node);
+			goto compat_hw_name_failed;
 		}
 
-		iface = platform_get_drvdata(pdev);
-		if (!iface || !iface->hw_ops.process_cmd) {
-			CAM_ERR(CAM_ICP,
-				"invalid interface: iface=%pK process_cmd=%pK",
-				iface, (iface ? iface->hw_ops.process_cmd : NULL));
-
+		child_dev_intf = (struct cam_hw_intf *)platform_get_drvdata(
+			child_pdev);
+		if (!child_dev_intf) {
+			CAM_ERR(CAM_ICP, "no child device");
+			of_node_put(child_node);
 			if (!icp_hw_mgr.ipe1_enable)
 				continue;
-
-			rc = -EINVAL;
-			goto free_devices;
+			goto compat_hw_name_failed;
 		}
+		icp_hw_mgr.devices[child_dev_intf->hw_type]
+			[child_dev_intf->hw_idx] = child_dev_intf;
 
-		icp_hw_mgr.devices[iface->hw_type][iface->hw_idx] = iface;
+		if (!child_dev_intf->hw_ops.process_cmd)
+			goto compat_hw_name_failed;
+
+		of_node_put(child_node);
 	}
 
-	icp_hw_mgr.icp_dev_intf = icp_hw_mgr.devices[CAM_ICP_DEV_A5] ?
-				icp_hw_mgr.devices[CAM_ICP_DEV_A5][0] :
-				icp_hw_mgr.devices[CAM_ICP_DEV_LX7][0];
-
+	icp_hw_mgr.icp_dev_intf = icp_hw_mgr.devices[CAM_ICP_DEV_A5][0];
 	icp_hw_mgr.bps_dev_intf = icp_hw_mgr.devices[CAM_ICP_DEV_BPS][0];
 	icp_hw_mgr.ipe0_dev_intf = icp_hw_mgr.devices[CAM_ICP_DEV_IPE][0];
 	if (icp_hw_mgr.ipe1_enable)
@@ -6250,9 +5974,10 @@ static int cam_icp_mgr_init_devs(struct device_node *np)
 			icp_hw_mgr.devices[CAM_ICP_DEV_IPE][1];
 
 	return 0;
-
-free_devices:
-	cam_icp_mgr_free_devs();
+compat_hw_name_failed:
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_BPS]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_IPE]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_A5]);
 	return rc;
 }
 
@@ -6443,9 +6168,8 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 
 	if ((camera_hw_version == CAM_CPAS_TITAN_480_V100) ||
 		(camera_hw_version == CAM_CPAS_TITAN_580_V100) ||
-		(camera_hw_version == CAM_CPAS_TITAN_570_V200) ||
-		(camera_hw_version == CAM_CPAS_TITAN_680_V100)) {
-		if (cam_caps & CPAS_TITAN_IPE0_CAP_BIT)
+		(camera_hw_version == CAM_CPAS_TITAN_570_V200)) {
+		if (cam_caps & CPAS_TITAN_480_IPE0_BIT)
 			icp_hw_mgr.ipe0_enable = true;
 		if (cam_caps & CPAS_BPS_BIT)
 			icp_hw_mgr.bps_enable = true;
@@ -6494,7 +6218,9 @@ secure_hdl_failed:
 	cam_smmu_destroy_handle(icp_hw_mgr.iommu_hdl);
 	icp_hw_mgr.iommu_hdl = -1;
 icp_get_hdl_failed:
-	cam_icp_mgr_free_devs();
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_BPS]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_IPE]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_A5]);
 destroy_mutex:
 	mutex_destroy(&icp_hw_mgr.hw_mgr_mutex);
 	for (i = 0; i < CAM_ICP_CTX_MAX; i++)
@@ -6510,7 +6236,9 @@ void cam_icp_hw_mgr_deinit(void)
 	debugfs_remove_recursive(icp_hw_mgr.dentry);
 	icp_hw_mgr.dentry = NULL;
 	cam_icp_mgr_destroy_wq();
-	cam_icp_mgr_free_devs();
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_BPS]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_IPE]);
+	kfree(icp_hw_mgr.devices[CAM_ICP_DEV_A5]);
 	mutex_destroy(&icp_hw_mgr.hw_mgr_mutex);
 	for (i = 0; i < CAM_ICP_CTX_MAX; i++)
 		mutex_destroy(&icp_hw_mgr.ctx_data[i].ctx_mutex);

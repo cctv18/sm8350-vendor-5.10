@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_CPAS_API_H_
@@ -16,9 +16,6 @@
 
 /* Default AXI Bandwidth vote */
 #define CAM_CPAS_DEFAULT_AXI_BW 1024
-
-/* Default RT AXI Bandwidth vote */
-#define CAM_CPAS_DEFAULT_RT_AXI_BW 2000000000L
 
 #define CAM_CPAS_MAX_PATHS_PER_CLIENT 15
 #define CAM_CPAS_API_PATH_DATA_STD_START 512
@@ -211,16 +208,6 @@ enum cam_camnoc_irq_type {
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_AHB_TIMEOUT,
-};
-
-
-/**
- * enum cam_sys_cache_config_types - Enum for camera llc's
- */
-enum cam_sys_cache_config_types {
-	CAM_LLCC_SMALL_1 = 0,
-	CAM_LLCC_SMALL_2 = 1,
-	CAM_LLCC_MAX = 2,
 };
 
 /**
@@ -652,6 +639,21 @@ int cam_cpas_get_cpas_hw_version(
 	uint32_t				 *hw_version);
 
 /**
+ * cam_cpas_get_camnoc_fifo_fill_level_info()
+ *
+ * @brief: API to get camera camnoc hw version
+ *
+ * @cpas_version: hw version
+ * @client_handle: cpas client handle
+ *
+ * @return 0 on success.
+ *
+ */
+int cam_cpas_get_camnoc_fifo_fill_level_info(
+	uint32_t                               cpas_version,
+	uint32_t                               client_handle);
+
+/**
  * cam_cpas_is_feature_supported()
  *
  * @brief: API to get camera features
@@ -727,59 +729,23 @@ int cam_cpas_select_qos_settings(uint32_t selection_mask);
  *
  * @identifier_string: Identifier string passed by caller
  * @identifier_value: Identifier value passed by caller
- *
- * @return 0 on success.
- *
  */
 int cam_cpas_notify_event(const char *identifier_string,
 	int32_t identifier_value);
 
-/**
- * cam_cpas_get_scid()
+/*
+ * cam_cpas_hw_get_camnoc_fill_level_info()
  *
- * @brief: API to obtain slice id for the given type
+ * @brief: API to get camnoc info
  *
- * @type: Cache type
+ * @cpas_version: cpas hw version
+ * @client_handle: cpas client handle
  *
- * @return slice id, -1 for invalid id.
- *
- */
-int cam_cpas_get_scid(enum cam_sys_cache_config_types  type);
-
-/**
- * cam_cpas_activate_llcc()
- *
- * @brief: API to activate system cache
- *
- * @type: Cache type
- *
- * @return 0 for success.
+ * @return 0 on success.
  *
  */
-int cam_cpas_activate_llcc(enum cam_sys_cache_config_types type);
-
-/**
- * cam_cpas_deactivate_llcc()
- *
- * @brief: API to de-activate system cache
- *
- * @type: Cache type
- *
- * @return 0 for success.
- *
- */
-int cam_cpas_deactivate_llcc(enum cam_sys_cache_config_types type);
-
-/**
- * cam_cpas_dump_camnoc_buff_fill_info()
- *
- * @brief: API to dump camnoc buffer fill level info
- *
- * @client_handle : Client cpas handle
- *
- * @return 0 on success
- *
- */
-int cam_cpas_dump_camnoc_buff_fill_info(uint32_t client_handle);
+int cam_cpas_hw_get_camnoc_fill_level_info(
+	uint32_t cpas_version,
+	uint32_t client_handle);
 
 #endif /* _CAM_CPAS_API_H_ */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
  */
 
 
@@ -313,11 +313,6 @@ static struct cam_vfe_top_ver3_hw_info vfe480_top_hw_info = {
 		CAM_VFE_RDI_VER_1_0,
 		CAM_VFE_PDLIB_VER_1_0,
 		CAM_VFE_LCR_VER_1_0,
-	},
-	.num_path_port_map = 2,
-	.path_port_map = {
-		{CAM_ISP_HW_VFE_IN_LCR, CAM_ISP_IFE_OUT_RES_LCR},
-		{CAM_ISP_HW_VFE_IN_PDLIB, CAM_ISP_IFE_OUT_RES_2PD},
 	},
 };
 
@@ -1174,10 +1169,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				23,
-			},
-			.name          = {
-				"RDI_0",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_RDI1,
@@ -1188,10 +1180,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				24,
-			},
-			.name          = {
-				"RDI_1",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_RDI2,
@@ -1202,10 +1191,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				25,
-			},
-			.name          = {
-				"RDI_2",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_FULL,
@@ -1220,11 +1206,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.wm_idx        = {
 				0,
 				1,
-			},
-			.name          = {
-				"FULL_Y",
-				"FULL_C",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_DS4,
@@ -1235,10 +1217,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				2,
-			},
-			.name          = {
-				"DS_4",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_DS16,
@@ -1249,10 +1228,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				3,
-			},
-			.name          = {
-				"DS_16",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_RAW_DUMP,
@@ -1264,10 +1240,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				10,
-			},
-			.name          = {
-				"PIXEL_RAW",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_FD,
@@ -1281,11 +1254,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.wm_idx        = {
 				8,
 				9,
-			},
-			.name          = {
-				"FD_Y",
-				"FD_C",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_PDAF,
@@ -1297,10 +1266,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				11,
-			},
-			.name          = {
-				"PDAF",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_HDR_BE,
@@ -1311,10 +1277,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				12,
-			},
-			.name          = {
-				"STATS_HDR_BE",
-			},
+			}
 		},
 		{
 			.vfe_out_type  =
@@ -1326,11 +1289,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				13,
-			},
-			.name          = {
-				"STATS_HDR_BHIST",
-			},
-
+			}
 		},
 		{
 			.vfe_out_type  =
@@ -1342,10 +1301,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				14,
-			},
-			.name          = {
-				"STATS_TL_BG",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_BF,
@@ -1356,10 +1312,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				20,
-			},
-			.name          = {
-				"STATS_BF",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_AWB_BG,
@@ -1370,10 +1323,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				15,
-			},
-			.name          = {
-				"STATS_AWB_BGB",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_BHIST,
@@ -1384,10 +1334,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				16,
-			},
-			.name          = {
-				"STATS_BHIST",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_RS,
@@ -1398,10 +1345,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				17,
-			},
-			.name          = {
-				"STATS_RS",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_CS,
@@ -1412,10 +1356,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				18,
-			},
-			.name          = {
-				"STATS_CS",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_STATS_IHIST,
@@ -1426,10 +1367,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				19,
-			},
-			.name          = {
-				"IHIST",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_FULL_DISP,
@@ -1444,11 +1382,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.wm_idx        = {
 				4,
 				5,
-			},
-			.name          = {
-				"FULL_DISP_Y",
-				"FULL_DISP_C",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_DS4_DISP,
@@ -1459,10 +1393,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				6,
-			},
-			.name          = {
-				"DISP_DS_4",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_DS16_DISP,
@@ -1473,10 +1404,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				7,
-			},
-			.name          = {
-				"DISP_DS_16",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_2PD,
@@ -1488,10 +1416,7 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				21,
-			},
-			.name          = {
-				"2PD",
-			},
+			}
 		},
 		{
 			.vfe_out_type  = CAM_VFE_BUS_VER3_VFE_OUT_LCR,
@@ -1502,99 +1427,9 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 			.num_wm        = 1,
 			.wm_idx        = {
 				22,
-			},
-			.name          = {
-				"LCR",
-			},
+			}
 		},
 	},
-	.constraint_error_list = {
-		{
-			.bitmask = 0x000001,
-			.error_description = "PPC 1x1 illegal"
-		},
-		{
-			.bitmask = 0x000002,
-			.error_description = "PPC 1x2 illegal"
-		},
-		{
-			.bitmask = 0x000004,
-			.error_description = "PPC 2x1 illegal"
-		},
-		{
-			.bitmask = 0x000008,
-			.error_description = "PPC 2x2 illegal"
-		},
-		{
-			.bitmask = 0x000010,
-			.error_description = "Pack 8 BPP illegal"
-		},
-		{
-			.bitmask = 0x000020,
-			.error_description = "Pack 16 BPP illegal"
-		},
-		{
-			.bitmask = 0x000040,
-			.error_description = "Pack 32 BPP illegal"
-		},
-		{
-			.bitmask = 0x000080,
-			.error_description = "Pack 64 BPP illegal"
-		},
-		{
-			.bitmask = 0x000100,
-			.error_description = "Pack 128 BPP illegal"
-		},
-		{
-			.bitmask = 0x000200,
-			.error_description = "UBWC NV12 illegal"
-		},
-		{
-			.bitmask = 0x000400,
-			.error_description = "UBWC NV12 4R illegal"
-		},
-		{
-			.bitmask = 0x000800,
-			.error_description = "UBWC TP10 illegal"
-		},
-		{
-			.bitmask = 0x001000,
-			.error_description = "Frame based illegal"
-		},
-		{
-			.bitmask = 0x002000,
-			.error_description = "Index based illegal"
-		},
-		{
-			.bitmask = 0x004000,
-			.error_description = "Image address unalign"
-		},
-		{
-			.bitmask = 0x008000,
-			.error_description = "UBWC address unalign"
-		},
-		{
-			.bitmask = 0x010000,
-			.error_description = "Frame Header address unalign"
-		},
-		{
-			.bitmask = 0x020000,
-			.error_description = "X Initialization unalign"
-		},
-		{
-			.bitmask = 0x040000,
-			.error_description = "Image Width unalign"
-		},
-		{
-			.bitmask = 0x080000,
-			.error_description = "Image Height unalign"
-		},
-		{
-			.bitmask = 0x100000,
-			.error_description = "Meta Stride unalign"
-		},
-	},
-
 	.num_comp_grp    = 14,
 	.comp_done_shift = 6,
 	.top_irq_shift   = 7,
@@ -1602,7 +1437,6 @@ static struct cam_vfe_bus_ver3_hw_info vfe480_bus_hw_info = {
 	.max_out_res = CAM_ISP_IFE_OUT_RES_BASE + 25,
 	.supported_irq =  CAM_VFE_HW_IRQ_CAP_BUF_DONE | CAM_VFE_HW_IRQ_CAP_RUP,
 	.comp_cfg_needed = true,
-	.pack_align_shift = 4,
 };
 
 static struct cam_irq_register_set vfe480_bus_rd_irq_reg[1] = {
@@ -1653,14 +1487,8 @@ static struct cam_vfe_bus_rd_ver1_hw_info vfe480_bus_rd_hw_info = {
 	.top_irq_shift = 8,
 };
 
-static struct cam_vfe_irq_hw_info vfe480_irq_hw_info = {
-	.reset_mask    = BIT(0),
-	.supported_irq = CAM_VFE_HW_IRQ_CAP_INT_CSID,
-	.top_irq_reg       = &vfe480_top_irq_reg_info,
-};
-
 static struct cam_vfe_hw_info cam_vfe480_hw_info = {
-	.irq_hw_info                   = &vfe480_irq_hw_info,
+	.irq_reg_info                  = &vfe480_top_irq_reg_info,
 
 	.bus_version                   = CAM_VFE_BUS_VER_3_0,
 	.bus_hw_info                   = &vfe480_bus_hw_info,

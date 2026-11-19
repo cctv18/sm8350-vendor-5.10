@@ -13,15 +13,12 @@
 #include "cam_hw_mgr_intf.h"
 
 /* MAX IFE instance */
-#define CAM_IFE_HW_NUM_MAX      8
-#define CAM_SFE_HW_NUM_MAX      2
-#define CAM_IFE_RDI_NUM_MAX     4
-#define CAM_SFE_RDI_NUM_MAX     5
-#define CAM_SFE_FE_RDI_NUM_MAX  3
-#define CAM_ISP_BW_CONFIG_V1    1
-#define CAM_ISP_BW_CONFIG_V2    2
-#define CAM_TFE_HW_NUM_MAX      3
-#define CAM_TFE_RDI_NUM_MAX     3
+#define CAM_IFE_HW_NUM_MAX   7
+#define CAM_IFE_RDI_NUM_MAX  4
+#define CAM_ISP_BW_CONFIG_V1 1
+#define CAM_ISP_BW_CONFIG_V2 2
+#define CAM_TFE_HW_NUM_MAX   3
+#define CAM_TFE_RDI_NUM_MAX  3
 
 /* maximum context numbers for TFE */
 #define CAM_TFE_CTX_MAX      4
@@ -32,25 +29,11 @@
 /* Appliacble vote paths for dual ife, based on no. of UAPI definitions */
 #define CAM_ISP_MAX_PER_PATH_VOTES 40
 
-/* Output params for acquire from hw_mgr to ctx */
-#define CAM_IFE_CTX_CUSTOM_EN          BIT(0)
-#define CAM_IFE_CTX_FRAME_HEADER_EN    BIT(1)
-#define CAM_IFE_CTX_CONSUME_ADDR_EN    BIT(2)
-#define CAM_IFE_CTX_APPLY_DEFAULT_CFG  BIT(3)
-#define CAM_IFE_CTX_SFE_EN             BIT(4)
-
 /*
  * Maximum configuration entry size  - This is based on the
  * worst case DUAL IFE use case plus some margin.
  */
 #define CAM_ISP_CTX_CFG_MAX                     25
-
-/*
- * Maximum configuration entry size including SFE & CSID - This is based on the
- * worst case DUAL IFE/SFE use case plus some margin.
- */
-#define CAM_ISP_SFE_CTX_CFG_MAX                 40
-
 
 /**
  *  enum cam_isp_hw_event_type - Collection of the ISP hardware events
@@ -65,7 +48,6 @@ enum cam_isp_hw_event_type {
 	CAM_ISP_HW_EVENT_MAX
 };
 
-
 /**
  * enum cam_isp_hw_err_type - Collection of the ISP error types for
  *                         ISP hardware event CAM_ISP_HW_EVENT_ERROR
@@ -77,9 +59,7 @@ enum cam_isp_hw_err_type {
 	CAM_ISP_HW_ERROR_VIOLATION = 0x0008,
 	CAM_ISP_HW_ERROR_BUSIF_OVERFLOW = 0x0010,
 	CAM_ISP_HW_ERROR_CSID_FATAL = 0x0020,
-	CAM_ISP_HW_ERROR_CSID_FIFO_OVERFLOW = 0x0040,
-	CAM_ISP_HW_ERROR_RECOVERY_OVERFLOW = 0x0080,
-	CAM_ISP_HW_ERROR_CSID_FRAME_SIZE = 0x0100,
+	CAM_ISP_HW_ERROR_CSID_OVERFLOW = 0x0040,
 };
 
 /**
@@ -154,7 +134,6 @@ struct cam_isp_bw_config_internal {
  * @reg_dump_buf_desc:     cmd buffer descriptors for reg dump
  * @num_reg_dump_buf:      Count of descriptors in reg_dump_buf_desc
  * @packet                 CSL packet from user mode driver
- * @mup_en                 Flag if dynamic sensor switch is enabled
  *
  */
 struct cam_isp_prepare_hw_update_data {
@@ -171,7 +150,6 @@ struct cam_isp_prepare_hw_update_data {
 						CAM_REG_DUMP_MAX_BUF_ENTRIES];
 	uint32_t                              num_reg_dump_buf;
 	struct cam_packet                     *packet;
-	bool                                  mup_en;
 };
 
 
@@ -216,7 +194,7 @@ struct cam_isp_hw_epoch_event_data {
  * @resource_handle:       Resource handle array
  * @last_consumed_addr:    Last consumed addr
  * @timestamp:             Timestamp for the buf done event
- *
+ * @evt_param:             Specific info about the frame
  */
 struct cam_isp_hw_done_event_data {
 	uint32_t             num_handles;
@@ -224,7 +202,8 @@ struct cam_isp_hw_done_event_data {
 				CAM_NUM_OUT_PER_COMP_IRQ_MAX];
 	uint32_t             last_consumed_addr[
 				CAM_NUM_OUT_PER_COMP_IRQ_MAX];
-	uint64_t       timestamp;
+	uint64_t             timestamp;
+	uint32_t             evt_param;
 };
 
 /**
@@ -241,7 +220,6 @@ struct cam_isp_hw_eof_event_data {
  * struct cam_isp_hw_error_event_data - Event payload for CAM_HW_EVENT_ERROR
  *
  * @error_type:            Error type for the error event
- * @error_code:            HW Error Code that caused to trigger this event
  * @timestamp:             Timestamp for the error event
  * @recovery_enabled:      Identifies if the context needs to recover & reapply
  *                         this request
@@ -249,7 +227,6 @@ struct cam_isp_hw_eof_event_data {
  */
 struct cam_isp_hw_error_event_data {
 	uint32_t             error_type;
-	uint32_t             error_code;
 	uint64_t             timestamp;
 	bool                 recovery_enabled;
 	bool                 enable_req_dump;
@@ -264,7 +241,7 @@ enum cam_isp_hw_mgr_command {
 	CAM_ISP_HW_MGR_CMD_CTX_TYPE,
 	CAM_ISP_HW_MGR_GET_PACKET_OPCODE,
 	CAM_ISP_HW_MGR_GET_LAST_CDM_DONE,
-	CAM_ISP_HW_MGR_CMD_PROG_DEFAULT_CFG,
+	CAM_ISP_HW_MGR_CMD_UPDATE_CLOCK,
 	CAM_ISP_HW_MGR_CMD_MAX,
 };
 

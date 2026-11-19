@@ -8,7 +8,6 @@
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <media/cam_tfe.h>
-
 #include "cam_smmu_api.h"
 #include "cam_req_mgr_workq.h"
 #include "cam_isp_hw_mgr_intf.h"
@@ -26,7 +25,6 @@
 #include "cam_compat.h"
 #include "cam_req_mgr_debug.h"
 #include "cam_trace.h"
-#include "cam_compat.h"
 
 #define CAM_TFE_HW_CONFIG_TIMEOUT 60
 #define CAM_TFE_HW_CONFIG_WAIT_MAX_TRY  3
@@ -305,6 +303,82 @@ static int cam_tfe_hw_mgr_init_hw_res(
 err:
 	CAM_ERR(CAM_ISP, "INIT HW res failed: (type:%d, id:%d)",
 		isp_hw_res->res_type, isp_hw_res->res_id);
+	return rc;
+}
+
+static int cam_tfe_hw_mgr_get_clock_rate(
+	struct cam_isp_hw_mgr_res   *isp_hw_res,
+	uint32_t                    *get_clock_rate)
+{
+	int i;
+	int rc = -EINVAL;
+	struct cam_hw_intf      *hw_intf;
+
+	for (i = 0; i < CAM_ISP_HW_SPLIT_MAX; i++) {
+		if (!isp_hw_res->hw_res[i])
+			continue;
+
+		hw_intf = isp_hw_res->hw_res[i]->hw_intf;
+		CAM_DBG(CAM_ISP, "hw type %d hw index:%d",
+			hw_intf->hw_type, hw_intf->hw_idx);
+		if (hw_intf && hw_intf->hw_ops.process_cmd) {
+			rc = hw_intf->hw_ops.process_cmd(
+				hw_intf->hw_priv,
+				CAM_ISP_HW_CMD_GET_CLOCK_RATE,
+				get_clock_rate,
+				sizeof(uint32_t));
+			if (rc) {
+				CAM_ERR(CAM_ISP, "Failed to get Clock rate");
+				return rc;
+			}
+		}
+	}
+
+	return rc;
+}
+
+static int cam_tfe_hw_mgr_update_clock_rate(
+	struct cam_isp_hw_mgr_res   *isp_hw_res,
+	uint32_t                    *set_clock_rate,
+	uint32_t                    *updated_clock_rate)
+{
+	int i;
+	int rc = 0;
+	struct cam_hw_intf      *hw_intf;
+
+	for (i = 0; i < CAM_ISP_HW_SPLIT_MAX; i++) {
+		if (!isp_hw_res->hw_res[i])
+			continue;
+
+		hw_intf = isp_hw_res->hw_res[i]->hw_intf;
+		CAM_DBG(CAM_ISP, "hw type %d hw index:%d",
+			hw_intf->hw_type, hw_intf->hw_idx);
+
+		if (hw_intf && hw_intf->hw_ops.process_cmd) {
+			rc = hw_intf->hw_ops.process_cmd(
+				hw_intf->hw_priv,
+				CAM_ISP_HW_CMD_DYNAMIC_CLOCK_UPDATE,
+				set_clock_rate,
+				sizeof(uint32_t));
+			if (rc) {
+				CAM_ERR(CAM_ISP, "Failed to get Clock rate");
+				return rc;
+			}
+		}
+
+		if (hw_intf && hw_intf->hw_ops.process_cmd) {
+			rc = hw_intf->hw_ops.process_cmd(
+				hw_intf->hw_priv,
+				CAM_ISP_HW_CMD_GET_CLOCK_RATE,
+				updated_clock_rate,
+				sizeof(uint32_t));
+			if (rc) {
+				CAM_ERR(CAM_ISP, "Failed to get Clock rate");
+				return rc;
+			}
+		}
+	}
+
 	return rc;
 }
 
@@ -664,7 +738,7 @@ static int cam_tfe_hw_mgr_release_hw_for_ctx(
 
 	/* clean up the callback function */
 	tfe_ctx->common.cb_priv = NULL;
-	tfe_ctx->common.event_cb = NULL;
+	memset(tfe_ctx->common.event_cb, 0, sizeof(tfe_ctx->common.event_cb));
 
 	CAM_DBG(CAM_ISP, "release context completed ctx id:%d",
 		tfe_ctx->ctx_index);
@@ -835,13 +909,13 @@ static int cam_tfe_mgr_process_base_info(
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_out_rdi(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_hw_mgr_res               *tfe_in_res,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+	struct cam_tfe_hw_mgr_ctx         *tfe_ctx,
+	struct cam_isp_hw_mgr_res         *tfe_in_res,
+	struct cam_isp_tfe_in_port_info   *in_port)
 {
 	int rc = -EINVAL;
-	struct cam_tfe_acquire_args               tfe_acquire;
-	struct cam_isp_tfe_out_port_generic_info *out_port = NULL;
+	struct cam_tfe_acquire_args              tfe_acquire;
+	struct cam_isp_tfe_out_port_info         *out_port = NULL;
 	struct cam_isp_hw_mgr_res                *tfe_out_res;
 	struct cam_hw_intf                       *hw_intf;
 	uint32_t  i, tfe_out_res_id, tfe_in_res_id;
@@ -917,14 +991,14 @@ err:
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_out_pixel(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_hw_mgr_res               *tfe_in_res,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+	struct cam_tfe_hw_mgr_ctx           *tfe_ctx,
+	struct cam_isp_hw_mgr_res           *tfe_in_res,
+	struct cam_isp_tfe_in_port_info     *in_port)
 {
 	int rc = -EINVAL;
 	uint32_t  i, j, k;
 	struct cam_tfe_acquire_args               tfe_acquire;
-	struct cam_isp_tfe_out_port_generic_info *out_port;
+	struct cam_isp_tfe_out_port_info          *out_port;
 	struct cam_isp_hw_mgr_res                *tfe_out_res;
 	struct cam_hw_intf                       *hw_intf;
 
@@ -1002,8 +1076,8 @@ err:
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_out(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+	struct cam_tfe_hw_mgr_ctx         *tfe_ctx,
+	struct cam_isp_tfe_in_port_info   *in_port)
 {
 	int rc = -EINVAL;
 	struct cam_isp_hw_mgr_res       *tfe_in_res;
@@ -1039,8 +1113,8 @@ err:
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_in(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port,
+	struct cam_tfe_hw_mgr_ctx         *tfe_ctx,
+	struct cam_isp_tfe_in_port_info   *in_port,
 	uint32_t                          *pdaf_enable)
 {
 	int rc                = -EINVAL;
@@ -1156,8 +1230,8 @@ err:
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_csid_pxl(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+	struct cam_tfe_hw_mgr_ctx              *tfe_ctx,
+	struct cam_isp_tfe_in_port_info        *in_port)
 {
 	int rc = -EINVAL;
 	int i, j;
@@ -1168,7 +1242,7 @@ static int cam_tfe_hw_mgr_acquire_res_tfe_csid_pxl(
 	struct cam_tfe_csid_hw_reserve_resource_args  csid_acquire;
 	enum cam_tfe_csid_path_res_id                 path_res_id;
 	struct cam_isp_hw_mgr_res        *csid_res_temp, *csid_res_iterator;
-	struct cam_isp_tfe_out_port_generic_info     *out_port = NULL;
+	struct cam_isp_tfe_out_port_info        *out_port = NULL;
 
 	tfe_hw_mgr = tfe_ctx->hw_mgr;
 	/* get csid resource */
@@ -1398,9 +1472,9 @@ end:
 }
 
 static int cam_tfe_hw_mgr_acquire_tpg(
-	struct cam_tfe_hw_mgr_ctx                *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info  *in_port,
-	uint32_t                                  num_inport)
+	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
+	struct cam_isp_tfe_in_port_info        **in_port,
+	uint32_t                                 num_inport)
 {
 	int rc = -EINVAL;
 	uint32_t i, j = 0;
@@ -1418,7 +1492,7 @@ static int cam_tfe_hw_mgr_acquire_tpg(
 		tpg_reserve.num_inport = num_inport;
 		tpg_reserve.node_res = NULL;
 		for (j = 0; j < num_inport; j++)
-			tpg_reserve.in_port[j] = &in_port[j];
+			tpg_reserve.in_port[j] = in_port[j];
 
 		rc = hw_intf->hw_ops.reserve(hw_intf->hw_priv,
 			&tpg_reserve, sizeof(tpg_reserve));
@@ -1469,19 +1543,19 @@ static enum cam_tfe_csid_path_res_id
 }
 
 static int cam_tfe_hw_mgr_acquire_res_tfe_csid_rdi(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+	struct cam_tfe_hw_mgr_ctx         *tfe_ctx,
+	struct cam_isp_tfe_in_port_info   *in_port)
 {
 	int rc = -EINVAL;
 	int i, j;
 
-	struct cam_tfe_hw_mgr                       *tfe_hw_mgr;
-	struct cam_isp_hw_mgr_res                   *csid_res;
-	struct cam_hw_intf                          *hw_intf;
-	struct cam_isp_tfe_out_port_generic_info    *out_port;
-	struct cam_tfe_csid_hw_reserve_resource_args csid_acquire;
-	struct cam_isp_hw_mgr_res                   *csid_res_iterator;
-	enum cam_tfe_csid_path_res_id                path_res_id;
+	struct cam_tfe_hw_mgr               *tfe_hw_mgr;
+	struct cam_isp_hw_mgr_res           *csid_res;
+	struct cam_hw_intf                  *hw_intf;
+	struct cam_isp_tfe_out_port_info    *out_port;
+	struct cam_tfe_csid_hw_reserve_resource_args  csid_acquire;
+	struct cam_isp_hw_mgr_res             *csid_res_iterator;
+	enum cam_tfe_csid_path_res_id        path_res_id;
 
 	tfe_hw_mgr = tfe_ctx->hw_mgr;
 
@@ -1639,8 +1713,8 @@ end:
 }
 
 static int cam_tfe_hw_mgr_preprocess_port(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port,
+	struct cam_tfe_hw_mgr_ctx       *tfe_ctx,
+	struct cam_isp_tfe_in_port_info *in_port,
 	int                             *ipp_count,
 	int                             *rdi_count,
 	int                             *pdaf_enable)
@@ -1649,18 +1723,11 @@ static int cam_tfe_hw_mgr_preprocess_port(
 	int rdi_num        = 0;
 	bool rdi2_enable   = false;
 	uint32_t i;
-	struct cam_isp_tfe_out_port_generic_info *out_port;
-	struct cam_tfe_hw_mgr                    *tfe_hw_mgr;
-	struct cam_hw_intf                       *tfe_device;
-	bool pdaf_rdi2_mux_en = false;
+	struct cam_isp_tfe_out_port_info      *out_port;
+	struct cam_tfe_hw_mgr                 *tfe_hw_mgr;
 
 	tfe_hw_mgr = tfe_ctx->hw_mgr;
-	tfe_device = tfe_hw_mgr->tfe_devices[0]->hw_intf;
 
-	tfe_device->hw_ops.process_cmd(tfe_device->hw_priv,
-		CAM_ISP_HW_CMD_IS_PDAF_RDI2_MUX_EN,
-		&pdaf_rdi2_mux_en,
-		sizeof(pdaf_rdi2_mux_en));
 
 	for (i = 0; i < in_port->num_out_res; i++) {
 		out_port = &in_port->data[i];
@@ -1677,9 +1744,8 @@ static int cam_tfe_hw_mgr_preprocess_port(
 		}
 	}
 
-	if (pdaf_rdi2_mux_en && *pdaf_enable && rdi2_enable) {
-		CAM_ERR(CAM_ISP,
-			"invalid outports both RDI2 and PDAF enabled");
+	if (*pdaf_enable && rdi2_enable) {
+		CAM_ERR(CAM_ISP, "invalid outports both RDI2 and PDAF enabled");
 		return -EINVAL;
 	}
 
@@ -1693,8 +1759,8 @@ static int cam_tfe_hw_mgr_preprocess_port(
 }
 
 static int cam_tfe_mgr_acquire_hw_for_ctx(
-	struct cam_tfe_hw_mgr_ctx               *tfe_ctx,
-	struct cam_isp_tfe_in_port_generic_info *in_port,
+	struct cam_tfe_hw_mgr_ctx              *tfe_ctx,
+	struct cam_isp_tfe_in_port_info        *in_port,
 	uint32_t *num_pix_port, uint32_t  *num_rdi_port,
 	uint32_t *pdaf_enable)
 {
@@ -1834,220 +1900,105 @@ void cam_tfe_cam_cdm_callback(uint32_t handle, void *userdata,
 	}
 }
 
-static int cam_tfe_mgr_acquire_get_unified_structure_v1(
-	struct cam_isp_tfe_acquire_hw_info *acquire_hw_info,
-	uint32_t offset, uint32_t *input_size,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
+int cam_tfe_cshiphy_callback(
+	struct cam_tfe_hw_mgr_ctx *ctx, void *cmd_args)
 {
-	struct cam_isp_tfe_in_port_info *in = NULL;
-	uint32_t in_port_length = 0;
-	int32_t rc = 0, i;
+	int                          rc = -EINVAL;
+	struct cam_isp_hw_mgr_res    *hw_mgr_res;
+	uint32_t                     *phy_clock_rate;
+	uint32_t                     clock_rate = 0;
+	uint32_t                     csid_clock_rate = 0, tfe_clock_rate = 0;
+	uint32_t                     updated_tfe_clk = 0, updated_csid_clk = 0;
 
-	in = (struct cam_isp_tfe_in_port_info *)
-		((uint8_t *)&acquire_hw_info->data +
-		 acquire_hw_info->input_info_offset + *input_size);
-
-	in_port_length = sizeof(struct cam_isp_tfe_in_port_info) +
-		(in->num_out_res - 1) *
-		sizeof(struct cam_isp_tfe_out_port_info);
-
-	*input_size += in_port_length;
-
-	if (!in_port || ((*input_size) > acquire_hw_info->input_info_size)) {
-		CAM_ERR(CAM_ISP, "Input is not proper");
-		rc = -EINVAL;
-		goto err;
-	}
-
-	in_port->major_ver       =
-		(acquire_hw_info->input_info_version >> 16) & 0xFFFF;
-	in_port->minor_ver       =
-		acquire_hw_info->input_info_version & 0xFFFF;
-	in_port->res_id          =  in->res_id;
-	in_port->lane_type       =  in->lane_type;
-	in_port->lane_num        =  in->lane_num;
-	in_port->lane_cfg        =  in->lane_cfg;
-	in_port->vc[0]           =  in->vc;
-	in_port->dt[0]           =  in->dt;
-	in_port->num_valid_vc_dt = 1;
-	in_port->format          =  in->format;
-	in_port->pix_pattern     =  in->pix_pattern;
-	in_port->usage_type      =  in->usage_type;
-	in_port->left_start      =  in->left_start;
-	in_port->left_end        =  in->left_end;
-	in_port->left_width      =  in->left_width;
-	in_port->right_start     =  in->right_start;
-	in_port->right_end       =  in->right_end;
-	in_port->right_width     =  in->right_width;
-	in_port->line_start      =  in->line_start;
-	in_port->line_end        =  in->line_end;
-	in_port->height          =  in->height;
-	in_port->batch_size      =  in->batch_size;
-	in_port->dsp_mode        =  in->dsp_mode;
-	in_port->sensor_width    =  in->sensor_width;
-	in_port->sensor_height   =  in->sensor_height;
-	in_port->sensor_hbi      =  in->sensor_hbi;
-	in_port->sensor_vbi      =  in->sensor_vbi;
-	in_port->sensor_fps      =  in->sensor_fps;
-	in_port->init_frame_drop =  in->init_frame_drop;
-	in_port->num_out_res     =  in->num_out_res;
-
-	in_port->data = kcalloc(in->num_out_res,
-		sizeof(struct cam_isp_tfe_out_port_generic_info),
-		GFP_KERNEL);
-
-	if (in_port->data == NULL) {
-		rc = -ENOMEM;
-		goto err;
-	}
-
-	for (i = 0; i < in->num_out_res; i++) {
-		in_port->data[i].res_id       = in->data[i].res_id;
-		in_port->data[i].format       = in->data[i].format;
-		in_port->data[i].width        = in->data[i].width;
-		in_port->data[i].height       = in->data[i].height;
-		in_port->data[i].stride       = in->data[i].stride;
-		in_port->data[i].comp_grp_id  = in->data[i].comp_grp_id;
-		in_port->data[i].secure_mode  = in->data[i].secure_mode;
-		in_port->data[i].wm_mode      = in->data[i].wm_mode;
-		in_port->data[i].reserved     = in->data[i].reserved;
-	}
-
-	return 0;
-err:
-	return rc;
-}
-
-static int cam_tfe_mgr_acquire_get_unified_structure_v2(
-	struct cam_isp_tfe_acquire_hw_info *acquire_hw_info,
-	uint32_t offset, uint32_t *input_size,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
-{
-	struct cam_isp_tfe_in_port_info_v2 *in = NULL;
-	uint32_t in_port_length = 0;
-	int32_t rc = 0, i;
-
-	in = (struct cam_isp_tfe_in_port_info_v2 *)
-		((uint8_t *)&acquire_hw_info->data +
-		 acquire_hw_info->input_info_offset + *input_size);
-
-	in_port_length = sizeof(struct cam_isp_tfe_in_port_info_v2) +
-		(in->num_out_res - 1) *
-		sizeof(struct cam_isp_tfe_out_port_info);
-
-	*input_size += in_port_length;
-
-	if (!in_port || ((*input_size) > acquire_hw_info->input_info_size)) {
-		CAM_ERR(CAM_ISP, "Input is not proper");
-		rc = -EINVAL;
-		goto err;
-	}
-
-	in_port->major_ver       =
-		(acquire_hw_info->input_info_version >> 16) & 0xFFFF;
-	in_port->minor_ver       =
-		acquire_hw_info->input_info_version & 0xFFFF;
-	in_port->res_id          =  in->res_id;
-	in_port->lane_type       =  in->lane_type;
-	in_port->lane_num        =  in->lane_num;
-	in_port->lane_cfg        =  in->lane_cfg;
-	in_port->num_valid_vc_dt =  in->num_valid_vc_dt;
-
-	if (in_port->num_valid_vc_dt == 0 ||
-		in_port->num_valid_vc_dt >= CAM_ISP_TFE_VC_DT_CFG) {
-		CAM_ERR(CAM_ISP, "Invalid i/p arg invalid vc-dt: %d",
-			in->num_valid_vc_dt);
-		rc = -EINVAL;
-		goto err;
-	}
-
-	for (i = 0; i < in_port->num_valid_vc_dt; i++) {
-		in_port->vc[i]        =  in->vc[i];
-		in_port->dt[i]        =  in->dt[i];
-	}
-
-	in_port->format          =  in->format;
-	in_port->pix_pattern     =  in->pix_pattern;
-	in_port->usage_type      =  in->usage_type;
-	in_port->left_start      =  in->left_start;
-	in_port->left_end        =  in->left_end;
-	in_port->left_width      =  in->left_width;
-	in_port->right_start     =  in->right_start;
-	in_port->right_end       =  in->right_end;
-	in_port->right_width     =  in->right_width;
-	in_port->line_start      =  in->line_start;
-	in_port->line_end        =  in->line_end;
-	in_port->height          =  in->height;
-	in_port->batch_size      =  in->batch_size;
-	in_port->dsp_mode        =  in->dsp_mode;
-	in_port->sensor_width    =  in->sensor_width;
-	in_port->sensor_height   =  in->sensor_height;
-	in_port->sensor_hbi      =  in->sensor_hbi;
-	in_port->sensor_vbi      =  in->sensor_vbi;
-	in_port->sensor_fps      =  in->sensor_fps;
-	in_port->init_frame_drop =  in->init_frame_drop;
-	in_port->bayer_bin       =  in->feature_flag &
-					CAM_ISP_TFE_FLAG_BAYER_BIN;
-	in_port->qcfa_bin        =  in->feature_flag &
-					CAM_ISP_TFE_FLAG_QCFA_BIN;
-
-	if (in_port->bayer_bin && in_port->qcfa_bin) {
-		CAM_ERR(CAM_ISP,
-			"Bayer and QCFA binning not supported together!");
-		rc = -EINVAL;
-		goto err;
-	}
-
-	in_port->core_cfg        =  in->core_cfg;
-	in_port->num_out_res     =  in->num_out_res;
-
-	in_port->data = kcalloc(in->num_out_res,
-		sizeof(struct cam_isp_tfe_out_port_generic_info),
-		GFP_KERNEL);
-
-	if (in_port->data == NULL) {
-		rc = -ENOMEM;
-		goto err;
-	}
-
-	for (i = 0; i < in->num_out_res; i++) {
-		in_port->data[i].res_id       = in->data[i].res_id;
-		in_port->data[i].format       = in->data[i].format;
-		in_port->data[i].width        = in->data[i].width;
-		in_port->data[i].height       = in->data[i].height;
-		in_port->data[i].stride       = in->data[i].stride;
-		in_port->data[i].comp_grp_id  = in->data[i].comp_grp_id;
-		in_port->data[i].secure_mode  = in->data[i].secure_mode;
-		in_port->data[i].wm_mode      = in->data[i].wm_mode;
-		in_port->data[i].reserved     = in->data[i].reserved;
-	}
-
-	return 0;
-err:
-	return rc;
-}
-static int cam_tfe_mgr_acquire_get_unified_structure(
-	struct cam_isp_tfe_acquire_hw_info *acquire_hw_info,
-	uint32_t offset, uint32_t *input_size,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
-{
-	uint32_t major_ver = 0, minor_ver = 0;
-
-	if (acquire_hw_info == NULL || input_size == NULL)
+	if (!ctx || !cmd_args) {
+		CAM_ERR(CAM_ISP, "Invalid arguments");
 		return -EINVAL;
+	}
 
-	major_ver = (acquire_hw_info->common_info_version >> 12) & 0xF;
-	minor_ver = (acquire_hw_info->common_info_version) & 0xFFF;
+	phy_clock_rate = (uint32_t *)cmd_args;
+	CAM_DBG(CAM_ISP, "clk rate csid ... in ctx id:%d",
+		ctx->ctx_index);
+	list_for_each_entry(hw_mgr_res, &ctx->res_list_tfe_csid, list) {
+		rc = cam_tfe_hw_mgr_get_clock_rate(hw_mgr_res,
+			&clock_rate);
+		if (rc) {
+			CAM_ERR(CAM_ISP,
+				"Can not get CSID clock rate(id :%d)",
+				hw_mgr_res->res_id);
+			return rc;
+		}
 
-	switch (major_ver) {
-	case 1:
-		return cam_tfe_mgr_acquire_get_unified_structure_v1(
-			acquire_hw_info, offset, input_size, in_port);
-	case 2:
-		return cam_tfe_mgr_acquire_get_unified_structure_v2(
-			acquire_hw_info, offset, input_size, in_port);
-	default:
-		CAM_ERR(CAM_ISP, "Invalid ver of i/p port info from user");
+		if (!csid_clock_rate)
+			csid_clock_rate = clock_rate;
+
+		if (clock_rate < csid_clock_rate)
+			csid_clock_rate = clock_rate;
+
+		CAM_DBG(CAM_ISP, "clk rate csid: %lld %lld",
+			clock_rate, csid_clock_rate);
+	}
+
+	CAM_DBG(CAM_ISP, "clk rate TFE in resource ctx id:%d",
+		ctx->ctx_index);
+	list_for_each_entry(hw_mgr_res, &ctx->res_list_tfe_in, list) {
+		rc = cam_tfe_hw_mgr_get_clock_rate(hw_mgr_res,
+			&clock_rate);
+		if (rc) {
+			CAM_ERR(CAM_ISP,
+				"Can not get TFE clock rate (%d)",
+				hw_mgr_res->res_id);
+			return rc;
+		}
+
+		if (!tfe_clock_rate)
+			tfe_clock_rate = clock_rate;
+
+		if (clock_rate < tfe_clock_rate)
+			tfe_clock_rate = clock_rate;
+
+		CAM_DBG(CAM_ISP, "clk rate tfe: %lld %lld",
+			clock_rate, tfe_clock_rate);
+	}
+
+	if (*phy_clock_rate > csid_clock_rate) {
+		list_for_each_entry(hw_mgr_res,
+		&ctx->res_list_tfe_csid, list) {
+			rc = cam_tfe_hw_mgr_update_clock_rate(hw_mgr_res,
+				phy_clock_rate, &updated_csid_clk);
+		}
+
+		if (updated_csid_clk > tfe_clock_rate) {
+			list_for_each_entry(hw_mgr_res,
+			&ctx->res_list_tfe_in, list) {
+				rc = cam_tfe_hw_mgr_update_clock_rate(hw_mgr_res,
+					&updated_csid_clk, &updated_tfe_clk);
+			}
+		}
+		goto end;
+	}
+
+	if (csid_clock_rate > tfe_clock_rate) {
+		list_for_each_entry(hw_mgr_res,
+		&ctx->res_list_tfe_in, list) {
+			rc = cam_tfe_hw_mgr_update_clock_rate(hw_mgr_res,
+				&csid_clock_rate, &updated_tfe_clk);
+		}
+	}
+
+	if (!updated_csid_clk)
+		updated_csid_clk = csid_clock_rate;
+
+	if (!updated_tfe_clk)
+		updated_tfe_clk = tfe_clock_rate;
+end:
+	/* final check */
+	if ((*phy_clock_rate > updated_csid_clk) ||
+		(updated_csid_clk > updated_tfe_clk) ||
+		(*phy_clock_rate > updated_tfe_clk)) {
+		CAM_ERR(CAM_ISP,
+			"improper clock rates, phy:%lld csid:%lld tfe:%lld",
+			*phy_clock_rate, updated_csid_clk, updated_tfe_clk);
+
 		return -EINVAL;
 	}
 
@@ -2062,15 +2013,18 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	int rc                                       = -EINVAL;
 	int i, j;
 	struct cam_tfe_hw_mgr_ctx          *tfe_ctx;
-	struct cam_isp_tfe_in_port_generic_info *in_port = NULL;
+	struct cam_isp_tfe_in_port_info    *in_port = NULL;
 	struct cam_cdm_acquire_data         cdm_acquire;
 	uint32_t                            num_pix_port_per_in = 0;
 	uint32_t                            num_rdi_port_per_in = 0;
 	uint32_t                            pdaf_enable = 0;
 	uint32_t                            total_pix_port = 0;
 	uint32_t                            total_rdi_port = 0;
+	uint32_t                            in_port_length = 0;
+	uint32_t                            total_in_port_length = 0;
 	struct cam_isp_tfe_acquire_hw_info *acquire_hw_info = NULL;
-	uint32_t                            input_size = 0;
+	struct cam_isp_tfe_in_port_info
+		*tpg_inport[CAM_TOP_TPG_MAX_SUPPORTED_DT] = {0, 0, 0, 0};
 
 	CAM_DBG(CAM_ISP, "Enter...");
 
@@ -2087,7 +2041,8 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	}
 
 	tfe_ctx->common.cb_priv = acquire_args->context_data;
-	tfe_ctx->common.event_cb = acquire_args->event_cb;
+	for (i = 0; i < CAM_ISP_HW_EVENT_MAX; i++)
+		tfe_ctx->common.event_cb[i] = acquire_args->event_cb;
 
 	tfe_ctx->hw_mgr = tfe_hw_mgr;
 
@@ -2121,34 +2076,42 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 
 	acquire_hw_info = (struct cam_isp_tfe_acquire_hw_info *)
 		acquire_args->acquire_info;
-	in_port = kcalloc(acquire_hw_info->num_inputs,
-			sizeof(struct cam_isp_tfe_in_port_generic_info),
-			GFP_KERNEL);
-
-	if (!in_port) {
-		CAM_ERR(CAM_ISP, "No memory available");
-		rc = -ENOMEM;
-		goto free_cdm;
-	}
-
-	/* Update in_port structure */
-	for (i = 0; i < acquire_hw_info->num_inputs; i++) {
-		rc = cam_tfe_mgr_acquire_get_unified_structure(acquire_hw_info,
-			i, &input_size, &in_port[i]);
-
-		if (rc < 0) {
-			CAM_ERR(CAM_ISP, "Failed in parsing: %d", rc);
-			goto free_cdm;
-		}
-	}
+	in_port = (struct cam_isp_tfe_in_port_info *)
+		((uint8_t *)&acquire_hw_info->data +
+		 acquire_hw_info->input_info_offset);
 
 	/* Check any inport has dual tfe usage  */
 	tfe_ctx->is_dual = false;
-	for (i = 0; i < acquire_hw_info->num_inputs; i++)
-		if (in_port[i].usage_type)
+	for (i = 0; i < acquire_hw_info->num_inputs; i++) {
+		if (in_port->usage_type)
 			tfe_ctx->is_dual = true;
 
-	if (in_port[0].res_id == CAM_ISP_TFE_IN_RES_TPG) {
+		in_port_length =
+			sizeof(struct cam_isp_tfe_in_port_info) +
+			(in_port->num_out_res - 1) *
+			sizeof(struct cam_isp_tfe_out_port_info);
+		total_in_port_length += in_port_length;
+		if (total_in_port_length >
+			acquire_hw_info->input_info_size) {
+			CAM_ERR(CAM_ISP,
+				"buffer size is not enough %d %d",
+				total_in_port_length,
+				acquire_hw_info->input_info_size);
+			rc = -EINVAL;
+			goto free_cdm;
+		}
+
+		in_port = (struct cam_isp_tfe_in_port_info *)
+			((uint8_t *)in_port + in_port_length);
+	}
+
+	in_port_length = 0;
+	total_in_port_length = 0;
+	in_port = (struct cam_isp_tfe_in_port_info *)
+		((uint8_t *)&acquire_hw_info->data +
+		 acquire_hw_info->input_info_offset);
+
+	if (in_port->res_id == CAM_ISP_TFE_IN_RES_TPG) {
 		if (acquire_hw_info->num_inputs >
 			CAM_TOP_TPG_MAX_SUPPORTED_DT) {
 			CAM_ERR(CAM_ISP, "too many number inport:%d for TPG ",
@@ -2157,17 +2120,35 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 			goto free_cdm;
 		}
 
-		for (i = 1; i < acquire_hw_info->num_inputs; i++) {
-			if (in_port[i].res_id != CAM_ISP_TFE_IN_RES_TPG) {
+		for (i = 0; i < acquire_hw_info->num_inputs; i++) {
+			if (in_port->res_id != CAM_ISP_TFE_IN_RES_TPG) {
 				CAM_ERR(CAM_ISP, "Inval :%d inport res id:0x%x",
-					i, in_port[i].res_id);
+					i, in_port->res_id);
 				rc = -EINVAL;
 				goto free_cdm;
 			}
 
+			tpg_inport[i] = in_port;
+			in_port_length =
+				sizeof(struct cam_isp_tfe_in_port_info) +
+				(in_port->num_out_res - 1) *
+				sizeof(struct cam_isp_tfe_out_port_info);
+			total_in_port_length += in_port_length;
+			if (total_in_port_length >
+				acquire_hw_info->input_info_size) {
+				CAM_ERR(CAM_ISP,
+					"buffer size is not enough %d %d",
+					total_in_port_length,
+					acquire_hw_info->input_info_size);
+				rc = -EINVAL;
+				goto free_cdm;
+			}
+
+			in_port = (struct cam_isp_tfe_in_port_info *)
+				((uint8_t *)in_port + in_port_length);
 		}
 
-		rc = cam_tfe_hw_mgr_acquire_tpg(tfe_ctx, in_port,
+		rc = cam_tfe_hw_mgr_acquire_tpg(tfe_ctx, tpg_inport,
 			acquire_hw_info->num_inputs);
 		if (rc)
 			goto free_cdm;
@@ -2175,18 +2156,34 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 		tfe_ctx->is_tpg = true;
 	}
 
+	in_port = (struct cam_isp_tfe_in_port_info *)
+		((uint8_t *)&acquire_hw_info->data +
+		 acquire_hw_info->input_info_offset);
+	in_port_length = 0;
+	total_in_port_length = 0;
+
 	/* acquire HW resources */
 	for (i = 0; i < acquire_hw_info->num_inputs; i++) {
 
-		if (in_port[i].num_out_res > CAM_TFE_HW_OUT_RES_MAX) {
+		if (in_port->num_out_res > CAM_TFE_HW_OUT_RES_MAX) {
 			CAM_ERR(CAM_ISP, "too many output res %d",
-				in_port[i].num_out_res);
+				in_port->num_out_res);
 			rc = -EINVAL;
-			goto free_cdm;
+			goto free_res;
 		}
 
-		CAM_DBG(CAM_ISP, "in_res_id %x", in_port[i].res_id);
-		rc = cam_tfe_mgr_acquire_hw_for_ctx(tfe_ctx, &in_port[i],
+		in_port_length = sizeof(struct cam_isp_tfe_in_port_info) +
+			(in_port->num_out_res - 1) *
+			sizeof(struct cam_isp_tfe_out_port_info);
+		total_in_port_length += in_port_length;
+
+		if (total_in_port_length > acquire_hw_info->input_info_size) {
+			CAM_ERR(CAM_ISP, "buffer size is not enough");
+			rc = -EINVAL;
+			goto free_res;
+		}
+		CAM_DBG(CAM_ISP, "in_res_id %x", in_port->res_id);
+		rc = cam_tfe_mgr_acquire_hw_for_ctx(tfe_ctx, in_port,
 			&num_pix_port_per_in, &num_rdi_port_per_in,
 			&pdaf_enable);
 		total_pix_port += num_pix_port_per_in;
@@ -2196,6 +2193,8 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 			CAM_ERR(CAM_ISP, "can not acquire resource");
 			goto free_res;
 		}
+		in_port = (struct cam_isp_tfe_in_port_info *)
+			((uint8_t *)in_port + in_port_length);
 	}
 
 	/* Check whether context has only RDI resource */
@@ -2216,19 +2215,8 @@ static int cam_tfe_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	tfe_ctx->ctx_in_use = 1;
 	tfe_ctx->num_reg_dump_buf = 0;
 
-	if (in_port) {
-		for (i = 0; i < acquire_hw_info->num_inputs; i++) {
-			kfree(in_port[i].data);
-			in_port[i].data = NULL;
-		}
-
-		kfree(in_port);
-		in_port = NULL;
-	}
-
-	if (g_tfe_hw_mgr.support_consumed_addr)
-		acquire_args->op_flags |=
-			 CAM_IFE_CTX_CONSUME_ADDR_EN;
+	acquire_args->support_consumed_addr =
+		g_tfe_hw_mgr.support_consumed_addr;
 
 	cam_tfe_hw_mgr_put_ctx(&tfe_hw_mgr->used_ctx_list, &tfe_ctx);
 
@@ -2249,81 +2237,11 @@ free_cdm:
 	cam_cdm_release(tfe_ctx->cdm_handle);
 free_ctx:
 	cam_tfe_hw_mgr_put_ctx(&tfe_hw_mgr->free_ctx_list, &tfe_ctx);
-	if (in_port) {
-		for (i = 0; i < acquire_hw_info->num_inputs; i++) {
-			kfree(in_port[i].data);
-			in_port[i].data = NULL;
-		}
-
-		kfree(in_port);
-		in_port = NULL;
-	}
 err:
 	/* Dump all the current acquired HW */
 	cam_tfe_hw_mgr_dump_all_ctx();
 
 	CAM_ERR_RATE_LIMIT(CAM_ISP, "Exit...(rc=%d)", rc);
-	return rc;
-}
-
-int cam_tfe_mgr_acquire_get_unified_dev_str(
-	struct cam_isp_tfe_in_port_info   *in,
-	struct cam_isp_tfe_in_port_generic_info *in_port)
-{
-	int i, rc = 0;
-
-	in_port->res_id          =  in->res_id;
-	in_port->lane_type       =  in->lane_type;
-	in_port->lane_num        =  in->lane_num;
-	in_port->lane_cfg        =  in->lane_cfg;
-	in_port->vc[0]           =  in->vc;
-	in_port->dt[0]           =  in->dt;
-	in_port->num_valid_vc_dt = 1;
-	in_port->format          =  in->format;
-	in_port->pix_pattern     =  in->pix_pattern;
-	in_port->usage_type      =  in->usage_type;
-	in_port->left_start      =  in->left_start;
-	in_port->left_end        =  in->left_end;
-	in_port->left_width      =  in->left_width;
-	in_port->right_start     =  in->right_start;
-	in_port->right_end       =  in->right_end;
-	in_port->right_width     =  in->right_width;
-	in_port->line_start      =  in->line_start;
-	in_port->line_end        =  in->line_end;
-	in_port->height          =  in->height;
-	in_port->batch_size      =  in->batch_size;
-	in_port->dsp_mode        =  in->dsp_mode;
-	in_port->sensor_width    =  in->sensor_width;
-	in_port->sensor_height   =  in->sensor_height;
-	in_port->sensor_hbi      =  in->sensor_hbi;
-	in_port->sensor_vbi      =  in->sensor_vbi;
-	in_port->sensor_fps      =  in->sensor_fps;
-	in_port->init_frame_drop =  in->init_frame_drop;
-	in_port->num_out_res     =  in->num_out_res;
-
-	in_port->data = kcalloc(in->num_out_res,
-		sizeof(struct cam_isp_tfe_out_port_generic_info),
-		GFP_KERNEL);
-
-	if (in_port->data == NULL) {
-		rc = -ENOMEM;
-		goto err;
-	}
-
-	for (i = 0; i < in->num_out_res; i++) {
-		in_port->data[i].res_id       = in->data[i].res_id;
-		in_port->data[i].format       = in->data[i].format;
-		in_port->data[i].width        = in->data[i].width;
-		in_port->data[i].height       = in->data[i].height;
-		in_port->data[i].stride       = in->data[i].stride;
-		in_port->data[i].comp_grp_id  = in->data[i].comp_grp_id;
-		in_port->data[i].secure_mode  = in->data[i].secure_mode;
-		in_port->data[i].wm_mode      = in->data[i].wm_mode;
-		in_port->data[i].reserved     = in->data[i].reserved;
-	}
-
-	return 0;
-err:
 	return rc;
 }
 
@@ -2336,7 +2254,6 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 	int i, j;
 	struct cam_tfe_hw_mgr_ctx         *tfe_ctx;
 	struct cam_isp_tfe_in_port_info   *in_port = NULL;
-	struct cam_isp_tfe_in_port_generic_info *gen_in_port = NULL;
 	struct cam_isp_resource           *isp_resource = NULL;
 	struct cam_cdm_acquire_data        cdm_acquire;
 	uint32_t                           num_pix_port_per_in = 0;
@@ -2361,7 +2278,8 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 	}
 
 	tfe_ctx->common.cb_priv = acquire_args->context_data;
-	tfe_ctx->common.event_cb = acquire_args->event_cb;
+	for (i = 0; i < CAM_ISP_HW_EVENT_MAX; i++)
+		tfe_ctx->common.event_cb[i] = acquire_args->event_cb;
 
 	tfe_ctx->hw_mgr = tfe_hw_mgr;
 
@@ -2394,16 +2312,6 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 	tfe_ctx->last_cdm_done_req = 0;
 
 	isp_resource = (struct cam_isp_resource *)acquire_args->acquire_info;
-
-	gen_in_port = kcalloc(acquire_args->num_acq,
-			sizeof(struct cam_isp_tfe_in_port_generic_info),
-			GFP_KERNEL);
-
-	if (!gen_in_port) {
-		CAM_ERR(CAM_ISP, "No memory available");
-		rc = -ENOMEM;
-		goto free_cdm;
-	}
 
 	/* acquire HW resources */
 	for (i = 0; i < acquire_args->num_acq; i++) {
@@ -2448,25 +2356,13 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 				goto free_res;
 			}
 
-			rc = cam_tfe_mgr_acquire_get_unified_dev_str(in_port,
-				&gen_in_port[i]);
-
-			if (rc) {
-				CAM_ERR(CAM_ISP,
-					"Cannot get in_port structure, rc: %d",
-					rc);
-				goto free_res;
-			}
-
-			rc = cam_tfe_mgr_acquire_hw_for_ctx(tfe_ctx,
-				&gen_in_port[i],
+			rc = cam_tfe_mgr_acquire_hw_for_ctx(tfe_ctx, in_port,
 				&num_pix_port_per_in, &num_rdi_port_per_in,
 				&pdad_enable);
 			total_pix_port += num_pix_port_per_in;
 			total_rdi_port += num_rdi_port_per_in;
 
 			kfree(in_port);
-			in_port = NULL;
 			if (rc) {
 				CAM_ERR(CAM_ISP, "can not acquire resource");
 				goto free_res;
@@ -2494,15 +2390,6 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 		goto free_res;
 	}
 
-	if (gen_in_port) {
-		for (i = 0; i < acquire_args->num_acq; i++) {
-			kfree(gen_in_port[i].data);
-			gen_in_port[i].data = NULL;
-		}
-		kfree(gen_in_port);
-		gen_in_port = NULL;
-	}
-
 	acquire_args->ctxt_to_hw_map = tfe_ctx;
 	tfe_ctx->ctx_in_use = 1;
 
@@ -2513,13 +2400,7 @@ static int cam_tfe_mgr_acquire_dev(void *hw_mgr_priv, void *acquire_hw_args)
 	return 0;
 free_res:
 	cam_tfe_hw_mgr_release_hw_for_ctx(tfe_ctx);
-free_cdm:
 	cam_cdm_release(tfe_ctx->cdm_handle);
-	if (gen_in_port) {
-		for (i = 0; i < acquire_args->num_acq; i++)
-			kfree(gen_in_port[i].data);
-		kfree(gen_in_port);
-	}
 free_ctx:
 	cam_tfe_hw_mgr_put_ctx(&tfe_hw_mgr->free_ctx_list, &tfe_ctx);
 err:
@@ -2727,7 +2608,7 @@ static int cam_isp_tfe_blob_bw_update(
 	}
 
 end:
-	cam_free_clear((void *)bw_upd_args);
+	kzfree(bw_upd_args);
 	bw_upd_args = NULL;
 	return rc;
 }
@@ -2909,7 +2790,7 @@ static int cam_tfe_mgr_config_hw(void *hw_mgr_priv,
 		goto end;
 
 	for (i = 0; i < CAM_TFE_HW_CONFIG_WAIT_MAX_TRY; i++) {
-		rc = cam_common_wait_for_completion_timeout(
+		rc = wait_for_completion_timeout(
 			&ctx->config_done_complete,
 			msecs_to_jiffies(
 			CAM_TFE_HW_CONFIG_TIMEOUT));
@@ -3169,7 +3050,7 @@ static int cam_tfe_mgr_stop_hw(void *hw_mgr_priv, void *stop_hw_args)
 
 	cam_tfe_mgr_pause_hw(ctx);
 
-	cam_common_wait_for_completion_timeout(&ctx->config_done_complete,
+	wait_for_completion_timeout(&ctx->config_done_complete,
 		msecs_to_jiffies(5));
 
 	if (ctx->is_tpg)
@@ -4523,7 +4404,6 @@ static int cam_tfe_mgr_prepare_hw_update(void *hw_mgr_priv,
 	struct cam_isp_prepare_hw_update_data   *prepare_hw_data;
 	struct cam_isp_frame_header_info         frame_header_info;
 	struct cam_isp_change_base_args          change_base_info = {0};
-	struct cam_isp_check_sfe_fe_io_cfg       sfe_fe_chk_cfg = {0};
 
 	if (!hw_mgr_priv || !prepare_hw_update_args) {
 		CAM_ERR(CAM_ISP, "Invalid args");
@@ -4613,10 +4493,9 @@ static int cam_tfe_mgr_prepare_hw_update(void *hw_mgr_priv,
 			hw_mgr->mgr_common.img_iommu_hdl_secure,
 			prepare, ctx->base[i].idx,
 			&kmd_buf, ctx->res_list_tfe_out,
-			NULL, CAM_ISP_TFE_OUT_RES_BASE,
+			NULL,
 			CAM_TFE_HW_OUT_RES_MAX, fill_fence,
-			CAM_ISP_HW_TYPE_TFE,
-			&frame_header_info, &sfe_fe_chk_cfg);
+			&frame_header_info);
 
 		if (rc) {
 			CAM_ERR(CAM_ISP,
@@ -5063,6 +4942,9 @@ static int cam_tfe_mgr_cmd(void *hw_mgr_priv, void *cmd_args)
 			isp_hw_cmd_args->u.last_cdm_done =
 				ctx->last_cdm_done_req;
 			break;
+		case CAM_ISP_HW_MGR_CMD_UPDATE_CLOCK:
+			rc = cam_tfe_cshiphy_callback(ctx, isp_hw_cmd_args->cmd_data);
+			break;
 		default:
 			CAM_ERR(CAM_ISP, "Invalid HW mgr command:0x%x",
 				hw_cmd_args->cmd_type);
@@ -5420,12 +5302,13 @@ static bool cam_tfe_hw_mgr_is_ctx_affected(
 static int  cam_tfe_hw_mgr_find_affected_ctx(
 	struct cam_isp_hw_error_event_data    *error_event_data,
 	uint32_t                               curr_core_idx,
-	struct cam_tfe_hw_event_recovery_data *recovery_data)
+	struct cam_tfe_hw_event_recovery_data     *recovery_data)
 {
 	uint32_t affected_core[CAM_TFE_HW_NUM_MAX] = {0};
 	struct cam_tfe_hw_mgr_ctx   *tfe_hwr_mgr_ctx = NULL;
 	cam_hw_event_cb_func         notify_err_cb;
 	struct cam_tfe_hw_mgr       *tfe_hwr_mgr = NULL;
+	enum cam_isp_hw_event_type   event_type = CAM_ISP_HW_EVENT_ERROR;
 	uint32_t i = 0;
 
 	if (!recovery_data) {
@@ -5454,7 +5337,7 @@ static int  cam_tfe_hw_mgr_find_affected_ctx(
 		}
 
 		atomic_set(&tfe_hwr_mgr_ctx->overflow_pending, 1);
-		notify_err_cb = tfe_hwr_mgr_ctx->common.event_cb;
+		notify_err_cb = tfe_hwr_mgr_ctx->common.event_cb[event_type];
 
 		/* Add affected_context in list of recovery data */
 		CAM_DBG(CAM_ISP, "Add affected ctx %d to list",
@@ -5470,8 +5353,7 @@ static int  cam_tfe_hw_mgr_find_affected_ctx(
 		 */
 		if (notify_err_cb) {
 			notify_err_cb(tfe_hwr_mgr_ctx->common.cb_priv,
-			CAM_ISP_HW_EVENT_ERROR,
-			(void *)error_event_data);
+			CAM_ISP_HW_EVENT_ERROR, (void *)error_event_data);
 		} else {
 			CAM_WARN(CAM_ISP, "Error call back is not set");
 			goto end;
@@ -5504,7 +5386,6 @@ static int cam_tfe_hw_mgr_handle_csid_event(
 			break;
 
 		error_event_data.error_type = event_info->err_type;
-		error_event_data.error_code = CAM_REQ_MGR_CSID_FATAL_ERROR;
 		cam_tfe_hw_mgr_find_affected_ctx(&error_event_data,
 			event_info->hw_idx,
 			&recovery_data);
@@ -5547,8 +5428,6 @@ static int cam_tfe_hw_mgr_handle_hw_err(
 	else
 		error_event_data.recovery_enabled = false;
 
-	error_event_data.error_code = CAM_REQ_MGR_ISP_UNREPORTED_ERROR;
-
 	rc = cam_tfe_hw_mgr_find_affected_ctx(&error_event_data,
 		core_idx, &recovery_data);
 	if (rc || !(recovery_data.no_of_context))
@@ -5584,7 +5463,8 @@ static int cam_tfe_hw_mgr_handle_hw_rup(
 	cam_hw_event_cb_func                     tfe_hwr_irq_rup_cb;
 	struct cam_isp_hw_reg_update_event_data  rup_event_data;
 
-	tfe_hwr_irq_rup_cb = tfe_hw_mgr_ctx->common.event_cb;
+	tfe_hwr_irq_rup_cb =
+		tfe_hw_mgr_ctx->common.event_cb[CAM_ISP_HW_EVENT_REG_UPDATE];
 
 	switch (event_info->res_id) {
 	case CAM_ISP_HW_TFE_IN_CAMIF:
@@ -5631,7 +5511,8 @@ static int cam_tfe_hw_mgr_handle_hw_epoch(
 	cam_hw_event_cb_func                  tfe_hw_irq_epoch_cb;
 	struct cam_isp_hw_epoch_event_data    epoch_done_event_data;
 
-	tfe_hw_irq_epoch_cb = tfe_hw_mgr_ctx->common.event_cb;
+	tfe_hw_irq_epoch_cb =
+		tfe_hw_mgr_ctx->common.event_cb[CAM_ISP_HW_EVENT_EPOCH];
 
 	switch (event_info->res_id) {
 	case CAM_ISP_HW_TFE_IN_CAMIF:
@@ -5667,7 +5548,8 @@ static int cam_tfe_hw_mgr_handle_hw_sof(
 	cam_hw_event_cb_func                  tfe_hw_irq_sof_cb;
 	struct cam_isp_hw_sof_event_data      sof_done_event_data;
 
-	tfe_hw_irq_sof_cb = tfe_hw_mgr_ctx->common.event_cb;
+	tfe_hw_irq_sof_cb =
+		tfe_hw_mgr_ctx->common.event_cb[CAM_ISP_HW_EVENT_SOF];
 
 	switch (event_info->res_id) {
 	case CAM_ISP_HW_TFE_IN_CAMIF:
@@ -5717,7 +5599,8 @@ static int cam_tfe_hw_mgr_handle_hw_eof(
 	cam_hw_event_cb_func                  tfe_hw_irq_eof_cb;
 	struct cam_isp_hw_eof_event_data      eof_done_event_data;
 
-	tfe_hw_irq_eof_cb = tfe_hw_mgr_ctx->common.event_cb;
+	tfe_hw_irq_eof_cb =
+		tfe_hw_mgr_ctx->common.event_cb[CAM_ISP_HW_EVENT_EOF];
 
 	switch (event_info->res_id) {
 	case CAM_ISP_HW_TFE_IN_CAMIF:
@@ -5754,7 +5637,8 @@ static int cam_tfe_hw_mgr_handle_hw_buf_done(
 	struct cam_isp_hw_done_event_data    buf_done_event_data = {0};
 	struct cam_isp_hw_event_info        *event_info = evt_info;
 
-	tfe_hwr_irq_wm_done_cb = tfe_hw_mgr_ctx->common.event_cb;
+	tfe_hwr_irq_wm_done_cb =
+		tfe_hw_mgr_ctx->common.event_cb[CAM_ISP_HW_EVENT_DONE];
 
 	buf_done_event_data.num_handles = 1;
 	buf_done_event_data.resource_handle[0] = event_info->res_id;
@@ -5916,18 +5800,18 @@ static int cam_tfe_hw_mgr_debug_register(void)
 
 	dbgfileptr = debugfs_create_file("tfe_csid_debug", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry, NULL, &cam_tfe_csid_debug);
-	debugfs_create_u32("enable_recovery", 0644,
+	dbgfileptr = debugfs_create_u32("enable_recovery", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry,
 		&g_tfe_hw_mgr.debug_cfg.enable_recovery);
-	debugfs_create_u32("enable_reg_dump", 0644,
+	dbgfileptr = debugfs_create_u32("enable_reg_dump", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry,
 		&g_tfe_hw_mgr.debug_cfg.enable_reg_dump);
-	debugfs_create_u32("enable_csid_recovery", 0644,
+	dbgfileptr = debugfs_create_u32("enable_csid_recovery", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry,
 		&g_tfe_hw_mgr.debug_cfg.enable_csid_recovery);
 	dbgfileptr = debugfs_create_file("tfe_camif_debug", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry, NULL, &cam_tfe_camif_debug);
-	debugfs_create_u32("per_req_reg_dump", 0644,
+	dbgfileptr = debugfs_create_u32("per_req_reg_dump", 0644,
 		g_tfe_hw_mgr.debug_cfg.dentry,
 		&g_tfe_hw_mgr.debug_cfg.per_req_reg_dump);
 	if (IS_ERR(dbgfileptr)) {

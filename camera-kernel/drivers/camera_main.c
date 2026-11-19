@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
  */
 #include <linux/module.h>
 #include <linux/build_bug.h>
@@ -30,7 +30,6 @@
 #endif
 
 #include "a5_core.h"
-#include "lx7_dev.h"
 #include "ipe_core.h"
 #include "bps_core.h"
 #include "cam_icp_subdev.h"
@@ -38,9 +37,6 @@
 #include "jpeg_dma_core.h"
 #include "jpeg_enc_core.h"
 #include "cam_jpeg_dev.h"
-
-#include "cre_core.h"
-#include "cam_cre_dev.h"
 
 #include "cam_fd_hw_intf.h"
 #include "cam_fd_dev.h"
@@ -55,11 +51,10 @@
 #include "cam_debug_util.h"
 
 #include "ope_dev_intf.h"
-#include "cre_dev_intf.h"
 
 #include "cam_top_tpg.h"
 #include "cam_tfe_dev.h"
-#include "cam_tfe_csid.h"
+#include "cam_tfe_csid530.h"
 #include "cam_csid_ppi100.h"
 #include "camera_main.h"
 
@@ -87,17 +82,19 @@ static const struct camera_submodule_component camera_tfe[] = {
 #ifdef CONFIG_SPECTRA_TFE
 	{&cam_csid_ppi100_init_module, &cam_csid_ppi100_exit_module},
 	{&cam_tfe_init_module, &cam_tfe_exit_module},
-	{&cam_tfe_csid_init_module, &cam_tfe_csid_exit_module},
+	{&cam_tfe_csid530_init_module, &cam_tfe_csid530_exit_module},
 #endif
 };
 
 static const struct camera_submodule_component camera_isp[] = {
 #ifdef CONFIG_SPECTRA_ISP
 	{&cam_top_tpg_init_module, &cam_top_tpg_exit_module},
-	{&cam_ife_csid_init_module, &cam_ife_csid_exit_module},
+	{&cam_ife_csid17x_init_module, &cam_ife_csid17x_exit_module},
 	{&cam_ife_csid_lite_init_module, &cam_ife_csid_lite_exit_module},
 	{&cam_vfe_init_module, &cam_vfe_exit_module},
+#ifdef CONFIG_SPECTRA_SFE
 	{&cam_sfe_init_module, &cam_sfe_exit_module},
+#endif
 	{&cam_isp_dev_init_module, &cam_isp_dev_exit_module},
 #endif
 };
@@ -121,7 +118,6 @@ static const struct camera_submodule_component camera_sensor[] = {
 static const struct camera_submodule_component camera_icp[] = {
 #ifdef CONFIG_SPECTRA_ICP
 	{&cam_a5_init_module, &cam_a5_exit_module},
-	{&cam_lx7_init_module, &cam_lx7_exit_module},
 	{&cam_ipe_init_module, &cam_ipe_exit_module},
 	{&cam_bps_init_module, &cam_bps_exit_module},
 	{&cam_icp_init_module, &cam_icp_exit_module},
@@ -135,12 +131,6 @@ static const struct camera_submodule_component camera_ope[] = {
 #endif
 };
 
-static const struct camera_submodule_component camera_cre[] = {
-#ifdef CONFIG_SPECTRA_CRE
-	{&cam_cre_init_module, &cam_cre_exit_module},
-	{&cam_cre_subdev_init_module, &cam_cre_subdev_exit_module},
-#endif
-};
 static const struct camera_submodule_component camera_jpeg[] = {
 #ifdef CONFIG_SPECTRA_JPEG
 	{&cam_jpeg_enc_init_module, &cam_jpeg_enc_exit_module},
@@ -218,11 +208,6 @@ static const struct camera_submodule submodule_table[] = {
 		.component = camera_lrme,
 	},
 	{
-		.name = "Camera CRE",
-		.num_component = ARRAY_SIZE(camera_cre),
-		.component = camera_cre,
-	},
-	{
 		.name = "Camera CUSTOM",
 		.num_component = ARRAY_SIZE(camera_custom),
 		.component = camera_custom,
@@ -298,7 +283,7 @@ static int camera_init(void)
 		}
 	}
 
-	CAM_DBG(CAM_UTIL, "Camera initcalls done");
+	CAM_INFO(CAM_UTIL, "Spectra camera driver initialized");
 
 end_init:
 	return rc;

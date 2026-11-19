@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef CAM_ICP_HW_MGR_H
@@ -25,8 +25,8 @@
 
 #define CAM_FRAME_CMD_MAX       40
 
-#define CAM_MAX_OUT_RES         14
-#define CAM_MAX_IN_RES          16
+#define CAM_MAX_OUT_RES         6
+#define CAM_MAX_IN_RES          8
 
 #define ICP_WORKQ_NUM_TASK      100
 #define ICP_WORKQ_TASK_CMD_TYPE 1
@@ -51,9 +51,7 @@
 #define CPAS_IPE0_BIT           0x1000
 #define CPAS_IPE1_BIT           0x2000
 #define CPAS_BPS_BIT            0x400
-
-/* Used for targets >= 480 and its variants */
-#define CPAS_TITAN_IPE0_CAP_BIT 0x800
+#define CPAS_TITAN_480_IPE0_BIT 0x800
 
 #define ICP_PWR_CLP_BPS         0x00000001
 #define ICP_PWR_CLP_IPE0        0x00010000
@@ -85,7 +83,6 @@
  * @fw_buf: Memory info of firmware
  * @qdss_buf: Memory info of qdss
  * @sfr_buf: Memory info for sfr buffer
- * @fw_uncached: Memory info for fw uncached region
  * @shmem: Memory info for shared region
  * @io_mem: Memory info for io region
  */
@@ -98,7 +95,6 @@ struct icp_hfi_mem_info {
 	struct cam_mem_mgr_memory_desc fw_buf;
 	struct cam_mem_mgr_memory_desc qdss_buf;
 	struct cam_mem_mgr_memory_desc sfr_buf;
-	struct cam_mem_mgr_memory_desc fw_uncached;
 	struct cam_smmu_region_info shmem;
 	struct cam_smmu_region_info io_mem;
 };
@@ -119,12 +115,12 @@ struct hfi_cmd_work_data {
  * struct hfi_msg_work_data
  * @type: Task type
  * @data: Pointer to message data
- * @recover: Device needs recovery
+ * @irq_status: IRQ status
  */
 struct hfi_msg_work_data {
 	uint32_t type;
 	void *data;
-	bool recover;
+	uint32_t irq_status;
 };
 
 /**
@@ -269,7 +265,6 @@ struct cam_icp_hw_ctx_data {
 	uint32_t watch_dog_reset_counter;
 	struct cam_icp_acquire_dev_info icp_dev_io_info;
 	uint64_t last_flush_req;
-	char ctx_id_string[128];
 };
 
 /**
@@ -288,7 +283,6 @@ struct icp_cmd_generic_blob {
  * struct cam_icp_clk_info
  * @base_clk: Base clock to process request
  * @curr_clk: Current clock of hadrware
- * @prev_clk: Previous clock of hadrware
  * @threshold: Threshold for overclk count
  * @over_clked: Over clock count
  * @uncompressed_bw: Current bandwidth voting
@@ -302,7 +296,6 @@ struct icp_cmd_generic_blob {
 struct cam_icp_clk_info {
 	uint32_t base_clk;
 	uint32_t curr_clk;
-	uint32_t prev_clk;
 	uint32_t threshold;
 	uint32_t over_clked;
 	uint64_t uncompressed_bw;
@@ -321,8 +314,7 @@ struct cam_icp_clk_info {
  * @devices: Devices of ICP hardware manager
  * @ctx_data: Context data
  * @icp_caps: ICP capabilities
- * @icp_booted: Processor is booted i.e. firmware loaded
- * @icp_resumed: Processor is powered on
+ * @fw_download: Firmware download state
  * @iommu_hdl: Non secure IOMMU handle
  * @iommu_sec_hdl: Secure IOMMU handle
  * @hfi_mem: Memory for hfi
@@ -331,7 +323,7 @@ struct cam_icp_clk_info {
  * @timer_work: Work queue for timer watchdog
  * @msg_buf: Buffer for message data from firmware
  * @dbg_buf: Buffer for debug data from firmware
- * @icp_complete: Completion info
+ * @a5_complete: Completion info
  * @cmd_work_data: Pointer to command work queue task
  * @msg_work_data: Pointer to message work queue task
  * @timer_work_data: Pointer to timer work queue task
@@ -339,22 +331,22 @@ struct cam_icp_clk_info {
  * @ipe_ctxt_cnt: IPE Active context count
  * @bps_ctxt_cnt: BPS Active context count
  * @dentry: Debugfs entry
+ * @a5_debug: A5 debug flag
  * @icp_pc_flag: Flag to enable/disable power collapse
  * @ipe_bps_pc_flag: Flag to enable/disable
  *                   power collapse for ipe & bps
- * @icp_use_pil: Flag to indicate usage of PIL framework
  * @icp_debug_clk: Set clock based on debug value
  * @icp_default_clk: Set this clok if user doesn't supply
  * @clk_info: Clock info of hardware
  * @secure_mode: Flag to enable/disable secure camera
- * @icp_jtag_debug: entry to enable ICP JTAG debugging
- * @icp_debug_type : entry to enable FW debug message/qdss
- * @icp_dbg_lvl : debug level set to FW.
- * @icp_fw_dump_lvl : level set for dumping the FW data
+ * @a5_jtag_debug: entry to enable A5 JTAG debugging
+ * @a5_debug_type : entry to enable FW debug message/qdss
+ * @a5_dbg_lvl : debug level set to FW.
+ * @a5_fw_dump_lvl : level set for dumping the FW data
  * @ipe0_enable: Flag for IPE0
  * @ipe1_enable: Flag for IPE1
  * @bps_enable: Flag for BPS
- * @icp_dev_intf : Device interface for ICP
+ * @a5_dev_intf : Device interface for A5
  * @ipe0_dev_intf: Device interface for IPE0
  * @ipe1_dev_intf: Device interface for IPE1
  * @bps_dev_intf: Device interface for BPS
@@ -373,8 +365,7 @@ struct cam_icp_hw_mgr {
 	struct cam_icp_hw_ctx_data ctx_data[CAM_ICP_CTX_MAX];
 	struct cam_icp_query_cap_cmd icp_caps;
 
-	bool icp_booted;
-	bool icp_resumed;
+	bool fw_download;
 	int32_t iommu_hdl;
 	int32_t iommu_sec_hdl;
 	struct icp_hfi_mem_info hfi_mem;
@@ -393,7 +384,6 @@ struct cam_icp_hw_mgr {
 	struct dentry *dentry;
 	bool icp_pc_flag;
 	bool ipe_bps_pc_flag;
-	bool icp_use_pil;
 	uint64_t icp_debug_clk;
 	uint64_t icp_default_clk;
 	struct cam_icp_clk_info clk_info[ICP_CLK_HW_MAX];

@@ -179,7 +179,8 @@ struct cam_iommu_handle {
 #define CAM_FORMAT_PLAIN32                      47
 #define CAM_FORMAT_ARGB_16                      48
 #define CAM_FORMAT_PLAIN16_10_LSB               49
-#define CAM_FORMAT_MAX                          50
+#define CAM_FORMAT_YUV422_10                    50
+#define CAM_FORMAT_MAX                          51
 
 /* Pixel Patterns */
 #define PIXEL_PATTERN_RGRGRG                    0x0
@@ -238,11 +239,6 @@ struct cam_iommu_handle {
 #define CAM_REG_DUMP_BASE_TYPE_ISP_LEFT         1
 #define CAM_REG_DUMP_BASE_TYPE_ISP_RIGHT        2
 #define CAM_REG_DUMP_BASE_TYPE_CAMNOC           3
-#define CAM_REG_DUMP_BASE_TYPE_CSID_WRAPPER     4
-#define CAM_REG_DUMP_BASE_TYPE_CSID_LEFT        5
-#define CAM_REG_DUMP_BASE_TYPE_CSID_RIGHT       6
-#define CAM_REG_DUMP_BASE_TYPE_SFE_LEFT         7
-#define CAM_REG_DUMP_BASE_TYPE_SFE_RIGHT        8
 
 /* Register dump read type */
 #define CAM_REG_DUMP_READ_TYPE_CONT_RANGE       1

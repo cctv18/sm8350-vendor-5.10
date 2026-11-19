@@ -6,7 +6,7 @@
 #ifndef _CAM_HW_MGR_INTF_H_
 #define _CAM_HW_MGR_INTF_H_
 
-#include <linux/time64.h>
+#include <linux/time.h>
 #include <linux/types.h>
 #include <media/cam_defs.h>
 #include "cam_smmu_api.h"
@@ -53,6 +53,9 @@ typedef int (*cam_hw_pagefault_cb_func)(void *context,
 typedef int (*cam_ctx_info_dump_cb_func)(void *context,
 	enum cam_context_dump_id dump_id);
 
+/* message callback function type */
+typedef int (*cam_ctx_message_cb_func)(void *context,
+	uint32_t message_type, uint32_t *data);
 /**
  * struct cam_hw_update_entry - Entry for hardware config
  *
@@ -98,60 +101,43 @@ struct cam_hw_fence_map_entry {
 struct cam_hw_done_event_data {
 	uint32_t           num_handles;
 	uint32_t           resource_handle[CAM_NUM_OUT_PER_COMP_IRQ_MAX];
-	struct timespec64  timestamp;
+	struct timeval     timestamp;
 	uint64_t           request_id;
 	uint32_t           evt_param;
-};
-
-/**
- * struct cam_hw_acquire_stream_caps - Any HW caps info from HW mgr to ctx
- *                                     Params to be interpreted by the
- *                                     respective drivers
- * @num_valid_params : Number of valid params
- * @param_list       : List of params interpreted by the driver
- *
- */
-struct cam_hw_acquire_stream_caps {
-	uint32_t          num_valid_params;
-	uint32_t          param_list[4];
 };
 
 /**
  * struct cam_hw_acquire_args - Payload for acquire command
  *
  * @context_data:          Context data pointer for the callback function
- * @ctx_id:                Core context id
  * @event_cb:              Callback function array
  * @num_acq:               Total number of acquire in the payload
  * @acquire_info:          Acquired resource array pointer
  * @ctxt_to_hw_map:        HW context (returned)
- * @hw_mgr_ctx_id          HWMgr context id(returned)
- * @op_flags:              Used as bitwise params from hw_mgr to ctx
- *                         See xxx_hw_mgr_intf.h for definitions
+ * @custom_enabled:        ctx has custom enabled
+ * @use_frame_header_ts:   Use frame header for qtimer ts
+ * @support_consumed_addr: The platform has last consumed addr register
  * @acquired_hw_id:        Acquired hardware mask
  * @acquired_hw_path:      Acquired path mask for an input
  *                         if input splits into multiple paths,
  *                         its updated per hardware
- * @valid_acquired_hw:     Valid num of acquired hardware
- * @op_params:             OP Params from hw_mgr to ctx
+ * valid_acquired_hw:      Valid num of acquired hardware
  *
  */
 struct cam_hw_acquire_args {
 	void                        *context_data;
-	uint32_t                     ctx_id;
 	cam_hw_event_cb_func         event_cb;
 	uint32_t                     num_acq;
 	uint32_t                     acquire_info_size;
 	uintptr_t                    acquire_info;
 	void                        *ctxt_to_hw_map;
-	uint32_t                     hw_mgr_ctx_id;
-	uint32_t                     op_flags;
+	bool                         custom_enabled;
+	bool                         use_frame_header_ts;
+	bool                         support_consumed_addr;
 
 	uint32_t    acquired_hw_id[CAM_MAX_ACQ_RES];
 	uint32_t    acquired_hw_path[CAM_MAX_ACQ_RES][CAM_MAX_HW_SPLIT];
 	uint32_t    valid_acquired_hw;
-
-	struct cam_hw_acquire_stream_caps op_params;
 };
 
 /**
