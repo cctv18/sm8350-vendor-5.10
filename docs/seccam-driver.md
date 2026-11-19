@@ -39,10 +39,8 @@ kernel release as the vendor image.
 | CFI type hash in function names | identical |
 | module metadata | identical |
 
-`.init.text` differs in size because the reconstructed error paths use a
-single generic return value, while the compiler laid out the original
-error labels separately.  The printed messages and the returned error
-value are the same.
-
-The rebuilt object is not byte-identical as a whole because section
-ordering and build metadata differ.
+All four executable and read-only sections are byte-identical to the
+shipped object.  The rebuilt file is not byte-identical as a whole
+because section ordering, relocation placement and build metadata
+differ; none of those differences affect the loaded code or the
+userspace ABI.
