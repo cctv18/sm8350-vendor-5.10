@@ -29,9 +29,9 @@ that reproduce the MTP8350 DTB and DTBO extracted from the device.
 ## Upstream provenance
 
 Each import commit records the upstream URL and commit identifier.  The
-imported trees were compared against the corresponding CodeLinaro
-archives; the imports are byte-identical apart from the local changes
-listed below.
+imported trees were compared file-by-file against the CodeLinaro trees
+fetched at those revisions.  No difference was found except the local
+changes listed below.
 
 | Directory | Upstream | Commit |
 |---|---|---|
@@ -46,10 +46,15 @@ listed below.
 | `techpack/dataipa` | `platform/vendor/opensource/dataipa` | `431df715d1b4dde545caf7d24e2a5245134ee4af` |
 | `techpack/video` | `platform/vendor/opensource/video-driver` | `4ade85e8ddd36adfc8f1ad8203566c736d774320` |
 
-The base URL is `https://git.codelinaro.org/clo/la/`.  The device tree
-snapshot was recovered from the previous baseline; its provenance is
-recorded in the corresponding commit rather than attributed to an
-unverified upstream revision.
+The base URL is `https://git.codelinaro.org/clo/la/`.  The two `datarmnet`
+repositories require authentication on the CodeLinaro instance; their
+trees are preserved from the previous baseline and the declared
+revisions above are the ones recorded by that baseline.
+
+The device-tree snapshot was recovered from the previous baseline.  The
+two MTP8350 sources reproduce vendor_boot DTB index 2 and DTBO index 21
+byte for byte; the combined tree is not attributed to an unverified
+upstream commit.
 
 ## Local changes
 
@@ -60,27 +65,53 @@ unverified upstream revision.
 * `securemsm/seccam_driver/` is a source reconstruction of the shipped
   `seccam_driver.ko`.  See `docs/security-test-modules.md`.
 
+## Verification
+
+The following values were measured while building this tree against the
+kernel repository:
+
+| Object | Value |
+|---|---|
+| Kernel configuration | `e5fd2a5318e2c1ae87f15dbc1feabe1778f06391b91ab5ec41d11594f6fcb7bb` |
+| `mtp8350-lahaina.dtb` | `cf52ae76f5784c606a41c50d862dbd9d58bcc3b0775138931aa326cde89b60db` |
+| `mtp8350-lahainap-mtp-overlay.dtbo` | `e11ca613630af6d4ddc7a98544326db5737f7e14cc51002f0f4f72d5d69d43c8` |
+| Reconstructed kernel `Image` | `18b0552d800dd93590f3a2d9601b7754786b5b0ef94e23f4507b2f3e424bbb28` (46,402,048 bytes) |
+| Original kernel payload | `9dfb22da34ee63cd20ded9f44565350b0283fb30a17ba8fceaf6d91b96a7837f` (47,518,208 bytes) |
+
+The configuration and the two device-tree outputs reproduce the device
+byte for byte.  The kernel `Image` is not claimed to be byte-identical:
+the public source snapshot and the vendor build have different code
+generation, and the build directory is embedded in CFI type hashes.
+
+All imports of every module in the original `vendor_a` image are
+resolved by the rebuilt kernel plus the rebuilt external modules; the
+rebuilt set also resolves all of its own imports.  See
+`docs/security-test-modules.md` for the static audit of the three
+security test modules.
+
 ## Building
 
 The vendor tree is designed to be linked below the kernel checkout only
 for the duration of a build.  The delivered repository contains no such
-links.  The link locations, Makefile/Kconfig expectations and the exact
-compiler invocation are documented in `BUILD.md` in the delivery archive,
-and implemented by the reference build script.
+links.  The reference script in the delivery archive exports both
+repositories with `git archive`, creates the links in that disposable
+copy and then compiles.
 
-The short form is:
+The link locations are:
 
-```sh
-ln -s ../vendor "$KERNEL/vendor-lahaina"
-ln -s ../vendor-lahaina/techpack/dataipa "$KERNEL/techpack/dataipa"
-ln -s ../vendor-lahaina/techpack/video "$KERNEL/techpack/video"
-ln -s ../../../../vendor-lahaina/device-tree "$KERNEL/arch/arm64/boot/dts/vendor"
-ln -s ../vendor-lahaina/audio-kernel "$KERNEL/techpack/audio"
-ln -s ../vendor-lahaina/camera-kernel "$KERNEL/techpack/camera"
-ln -s ../vendor-lahaina/display-r5 "$KERNEL/techpack/display"
-ln -s ../qca-wifi-host-cmn qcacld-3.0/cmn
-```
+| Link | Target |
+|---|---|
+| `KERNEL/vendor-lahaina` | exported vendor repository |
+| `KERNEL/techpack/dataipa` | `vendor-lahaina/techpack/dataipa` |
+| `KERNEL/techpack/video` | `vendor-lahaina/techpack/video` |
+| `KERNEL/techpack/audio` | `vendor-lahaina/audio-kernel` |
+| `KERNEL/techpack/camera` | `vendor-lahaina/camera-kernel` |
+| `KERNEL/techpack/display` | `vendor-lahaina/display-r5` |
+| `KERNEL/arch/arm64/boot/dts/vendor` | `vendor-lahaina/device-tree` |
+| `VENDOR/qcacld-3.0/cmn` | `../qca-wifi-host-cmn` |
 
-The three audio header aliases (`audio-kernel/soc/core.h`,
-`audio-kernel/soc/pinctrl-utils.h` and `audio-kernel/include/soc/internal.h`)
-are also created in the disposable build tree.
+The audio module additionally expects private kernel headers at three
+fixed relative positions; the reference script creates those aliases in
+the disposable copy only.  The exact compiler invocation, the kernel
+Makefile/Kconfig changes and the configuration options are documented in
+`BUILD.md` in the delivery archive.
