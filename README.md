@@ -62,6 +62,9 @@ upstream commit.
 
 * `camera-kernel/Kbuild` enumerates headers with `find -H` so the camera
   driver builds when its module root is a symbolic link.
+* The WLAN helper builds the QCA6490 host driver for this board with the
+  `default` profile and `DYNAMIC_SINGLE_CHIP=wlan`; the config path encodes
+  that name, so it must match `DEVNAME`.
 * `datarmnet/core` and `datarmnet-ext/shs` use a relocatable trace-header
   include path instead of the Android source-tree layout.
 * `securemsm/seccam_driver/` is a source reconstruction of the shipped
