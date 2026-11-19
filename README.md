@@ -10,7 +10,7 @@ independently of the companion `msm-5.4` kernel repository.
 | Path | Contents |
 |---|---|
 | `audio-kernel/` | Lahaina audio techpack (`*_dlkm.ko`) |
-| `camera-kernel/` | Lahaina camera driver (`camera.ko`) |
+| `camera-kernel/` | Lahaina camera driver (`camera.ko`), 16700 release |
 | `display-r5/` | Lahaina R5 display driver (`msm_drm.ko`) |
 | `datarmnet/` | RMNET core driver |
 | `datarmnet-ext/` | RMNET offload and SHS drivers |
@@ -21,6 +21,8 @@ independently of the companion `msm-5.4` kernel repository.
 | `techpack/video/` | Venus video driver |
 | `device-tree/` | Lahaina and MTP8350 device-tree sources |
 | `securemsm/seccam_driver/` | SECCAM SCM test driver (source reconstruction) |
+| `modules-metadata/` | `/lib/modules` metadata for the vendor image |
+| `scripts/` | build helpers |
 
 `device-tree/qcom/mtp8350-lahaina.dts` and
 `device-tree/qcom/mtp8350-lahainap-mtp-overlay.dts` are the two sources
@@ -36,7 +38,7 @@ changes listed below.
 | Directory | Upstream | Commit |
 |---|---|---|
 | `audio-kernel` | `platform/vendor/opensource/audio-kernel` | `d5397f5c5813bbffaa7526ea0a0433c012adc746` |
-| `camera-kernel` | `platform/vendor/opensource/camera-kernel` | `abf580c09c83f358483bcbbc255a827179eb48cc` |
+| `camera-kernel` | `platform/vendor/opensource/camera-kernel` | `91bd85941e5ce227446b539072eae46d7e16c0f5` |
 | `display-r5` | `platform/vendor/opensource/display-drivers` | `4852f49fbe3d6092b86bc50aadcebd19f4fe0585` |
 | `datarmnet` | `platform/vendor/qcom-opensource/datarmnet` | `af7b029c04b160c96d03c613b0ec9b7aff787703` |
 | `datarmnet-ext` | `platform/vendor/qcom-opensource/datarmnet-ext` | `44cc524a14301e6dad08d3e9e2955bfbc8a7afd2` |
