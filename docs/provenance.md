@@ -29,7 +29,7 @@ trees fetched at the recorded revisions, including the whole file set
 | Tree | Result |
 |---|---|
 | audio-kernel | identical, except the three build-time header aliases which are intentionally not tracked |
-| camera-kernel | identical to `camera-kernel.git` at `91bd85941e5ce227446b539072eae46d7e16c0f5` (`LA.UM.9.14.r1-16700-LAHAINA.0`) |
+| camera-kernel | identical to `camera-kernel.git` at `91bd8594e5ce227446b539072eae46d7e16c0f5` (`LA.UM.9.14.r1-16700-LAHAINA.0`) |
 | display-r5 | identical |
 | qcacld-3.0 | identical |
 | qca-wifi-host-cmn | identical |

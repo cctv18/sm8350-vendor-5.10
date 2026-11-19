@@ -62,8 +62,8 @@ kmake M="$vendor/securemsm/seccam_driver" modules
 collect "$vendor/securemsm/seccam_driver"
 
 # WLAN: the MTP8350 uses WCN6855 (QCA6490, PCI id 0x1103).  The config path
-# embeds the single-chip name, so DYNAMIC_SINGLE_CHIP must stay in sync with
-# DEVNAME for every variant.
+# uses the stock wlan lookup prefix when DYNAMIC_SINGLE_CHIP is wlan.
+# Build the alternate chip modules with their own transport selectors.
 wlan_variant() {
 	local name=$1 dev=$2 profile=$3
 	shift 3
@@ -74,7 +74,7 @@ wlan_variant() {
 		find "$vendor/qca-wifi-host-cmn/utils" -type d -print0)
 	make -C "$KERNEL_DIR" O="$KERNEL_OUT" M="$wlan" clean >/dev/null 2>&1 || true
 	kmake M="$wlan" modules MODNAME=wlan DEVNAME="$dev" \
-		DYNAMIC_SINGLE_CHIP="$dev" WLAN_ROOT="$wlan" \
+		WLAN_ROOT="$wlan" \
 		WLAN_COMMON_ROOT=cmn WLAN_COMMON_INC="$wlan/cmn" \
 		WLAN_FW_API="$fw" CONFIG_QCA_CLD_WLAN_PROFILE="$profile" \
 		CONFIG_QCA_CLD_WLAN=m CONFIG_QCA_WIFI_2_0=1 \
@@ -85,10 +85,10 @@ wlan_variant() {
 }
 
 wlan_variant qca_cld3_wlan.ko wlan default \
-	CONFIG_HIF_PCI=y CONFIG_CNSS_QCA6490=y
+	DYNAMIC_SINGLE_CHIP=wlan CONFIG_HIF_PCI=y CONFIG_CNSS_QCA6490=y
 wlan_variant qca_cld3_qca6390.ko qca6390 qca6390 \
 	CONFIG_HIF_PCI=y CONFIG_CNSS_QCA6390=y
 wlan_variant qca_cld3_qca6750.ko qca6750 default \
-	CONFIG_HIF_PCI=y CONFIG_CNSS_QCA6750=y
+	CONFIG_ROME_IF=ipci CONFIG_HIF_IPCI=y CONFIG_HIF_PCI=n CONFIG_CNSS_QCA6750=y
 
 echo "vendor modules written to $out"
