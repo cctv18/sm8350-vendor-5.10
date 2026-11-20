@@ -73,26 +73,34 @@ upstream commit.
 ## Verification
 
 The following values were measured while building this tree against the
-kernel repository:
+kernel repository and flashing the result to the engineering unit:
 
 | Object | Value |
 |---|---|
 | Kernel configuration | `e5fd2a5318e2c1ae87f15dbc1feabe1778f06391b91ab5ec41d11594f6fcb7bb` |
 | `mtp8350-lahaina.dtb` | `cf52ae76f5784c606a41c50d862dbd9d58bcc3b0775138931aa326cde89b60db` |
 | `mtp8350-lahainap-mtp-overlay.dtbo` | `e11ca613630af6d4ddc7a98544326db5737f7e14cc51002f0f4f72d5d69d43c8` |
-| Reconstructed kernel `Image` | `18b0552d800dd93590f3a2d9601b7754786b5b0ef94e23f4507b2f3e424bbb28` (46,402,048 bytes) |
-| Original kernel payload | `9dfb22da34ee63cd20ded9f44565350b0283fb30a17ba8fceaf6d91b96a7837f` (47,518,208 bytes) |
+| Rebuilt kernel `Image` | `0b591b726d5c902034d71391d7309ea9613f229fd208ee8f672f2775f4319c8b` (46,402,048 bytes) |
+| Boot image carrying that `Image` | `3eecb2899757488464f24d0445c4834cb0b27c4e1b469185f0356afe93498602` |
+| Vendor image | `ad49341f8fa71591288a7f454c2d70483591a61d8be46845ff860fa367b7e93d` |
+| Vendor boot image | `be43ee27665ce3d0e97a4d853d1c89b30df3bafa5610762addb7fc1dab0efd84` |
+| Stock `boot_a` kernel payload | `18b0552d800dd93590f3a2d9601b7754786b5b0ef94e23f4507b2f3e424bbb28` (46,402,048 bytes) |
 
 The configuration and the two device-tree outputs reproduce the device
-byte for byte.  The kernel `Image` is not claimed to be byte-identical:
-the public source snapshot and the vendor build have different code
-generation, and the build directory is embedded in CFI type hashes.
+byte for byte.  The rebuilt kernel `Image` is not claimed to be
+byte-identical to the stock payload: the public source snapshot and the
+vendor build differ in code generation, and the build directory is part of
+the CFI type hashes.  Both images are 46,402,048 bytes and expose the same
+module ABI; the rebuilt one was booted on the unit and used for the
+validation below.
 
-All imports of every module in the original `vendor_a` image are
-resolved by the rebuilt kernel plus the rebuilt external modules; the
-rebuilt set also resolves all of its own imports.  See
-`docs/security-test-modules.md` for the static audit of the three
-security test modules.
+All 90 modules installed in `/vendor/lib/modules` were built from this tree
+and their on-device SHA-256 values match the build output.  All imports of
+every module in the original `vendor_a` image are resolved by the rebuilt
+kernel plus the rebuilt external modules; the rebuilt set also resolves all
+of its own imports.  See `docs/security-test-modules.md` for the static
+audit of the three security test modules and `docs/device-validation.md` for
+the hardware results.
 
 ## Building
 

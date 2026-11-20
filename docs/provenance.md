@@ -5,7 +5,7 @@
 The kernel repository is the upstream `msm-5.4` history rooted at
 `0a008071aaaf9060427aacb84c1baa1ddbfc2838` with the MTP8350 additions
 applied on top.  The complete ancestor chain is present: the repository
-is not shallow and contains 898,732 commits on the single branch `main`.
+is not shallow and contains 898,733 commits on the single branch `main`.
 
 The additions are:
 
