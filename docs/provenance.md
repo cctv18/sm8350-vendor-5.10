@@ -5,7 +5,7 @@
 The kernel repository is the upstream `msm-5.4` history rooted at
 `0a008071aaaf9060427aacb84c1baa1ddbfc2838` with the MTP8350 additions
 applied on top.  The complete ancestor chain is present: the repository
-is not shallow and contains 898,733 commits on the single branch `main`.
+is not shallow and contains 898,735 commits on the single branch `main`.
 
 The additions are:
 
@@ -29,7 +29,7 @@ trees fetched at the recorded revisions, including the whole file set
 | Tree | Result |
 |---|---|
 | audio-kernel | identical, except the three build-time header aliases which are intentionally not tracked |
-| camera-kernel | identical to `camera-kernel.git` at `91bd8594e5ce227446b539072eae46d7e16c0f5` (`LA.UM.9.14.r1-16700-LAHAINA.0`) |
+| camera-kernel | All 468 tracked paths and Git file modes match commit 91bd85941e5ce227446b539072eae46d7e16c0f5, tree 2b16437025afa59400e8ebc94732a34c780195b0. |
 | display-r5 | identical |
 | qcacld-3.0 | identical |
 | qca-wifi-host-cmn | identical |
@@ -44,6 +44,9 @@ login page instead of an archive, so those two trees are recorded
 honestly as recovered from the previous baseline rather than claimed as
 freshly re-downloaded.  Their build behaviour and symbol surface were
 verified against the rebuilt kernel and the rest of the module set.
+
+The shortened camera object name in the import commit was a transcription
+error. The full upstream object and matched subtree are listed above.
 
 ## Device trees
 

@@ -4,6 +4,7 @@ atomic64_test.ko
 bolero_cdc_dlkm.ko
 bt_fm_slim.ko
 btpower.ko
+camera.ko
 e4000.ko
 fc0011.ko
 fc0012.ko
@@ -16,6 +17,7 @@ lkdtm.ko
 llcc_perfmon.ko
 locktorture.ko
 m88rs6000t.ko
+machine_dlkm.ko
 max2165.ko
 mbhc_dlkm.ko
 mc44s803.ko
@@ -32,9 +34,13 @@ mxl5007t.ko
 native_dlkm.ko
 pinctrl_lpi_dlkm.ko
 pinctrl_wcd_dlkm.ko
+platform_dlkm.ko
 q6_dlkm.ko
 q6_notifier_dlkm.ko
 q6_pdr_dlkm.ko
+qca_cld3_qca6390.ko
+qca_cld3_qca6750.ko
+qca_cld3_wlan.ko
 qcom_edac.ko
 qm1d1b0004.ko
 qm1d1c0042.ko

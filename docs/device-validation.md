@@ -1,56 +1,54 @@
 # MTP8350 on-device validation
 
-This note records the hardware validation of the complete baseline.  The
-test stack used the kernel built from the companion `msm-5.4` repository
-with `mtp8350_defconfig`, the vendor modules built from this tree, the
-vendor device trees built from the same revisions, and the `vendor_boot`
-ramdisk rebuilt from the same kernel output.  No module was taken from the
-original vendor image.
+The test used the kernel and all modules from one reference build.
+It did not retain factory modules. It used the original Android
+userspace and firmware and the preserved Magisk-patched boot ramdisk.
 
-## Result
+| Payload | SHA-256 |
+|---|---|
+| Rebuilt kernel Image | 0b591b726d5c902034d71391d7309ea9613f229fd208ee8f672f2775f4319c8b |
+| Original boot kernel payload for comparison | 9dfb22da34ee63cd20ded9f44565350b0283fb30a17ba8fceaf6d91b96a7837f |
+| boot_a | 3eecb2899757488464f24d0445c4834cb0b27c4e1b469185f0356afe93498602 |
+| vendor_boot_a | be43ee27665ce3d0e97a4d853d1c89b30df3bafa5610762addb7fc1dab0efd84 |
+| vendor_a | ad49341f8fa71591288a7f454c2d70483591a61d8be46845ff860fa367b7e93d |
+| dtbo_a, unchanged | f930935e2fd98a4c0b945d87a781c880aa7271afc8b588c2364bec14cbe9697f |
 
-* Boot: `sys.boot_completed=1`, one `system_server` start, Magisk root
-  active, no spontaneous reboot across the test session.
-* Kernel payload: `0b591b726d5c902034d71391d7309ea9613f229fd208ee8f672f2775f4319c8b`.
-* `boot_a`: `3eecb2899757488464f24d0445c4834cb0b27c4e1b469185f0356afe93498602`.
-* `vendor_boot_a`: `be43ee27665ce3d0e97a4d853d1c89b30df3bafa5610762addb7fc1dab0efd84`.
-* `vendor_a`: `ad49341f8fa71591288a7f454c2d70483591a61d8be46845ff860fa367b7e93d`.
-* `dtbo_a`: `f930935e2fd98a4c0b945d87a781c880aa7271afc8b588c2364bec14cbe9697f`.
-* Module files: 90 in `/vendor/lib/modules`; every SHA-256 matches the
-  clean build output, with no file left from the factory image.
-* GPU, accelerometer/gyroscope/magnetometer, both cameras, audio playback
-  and audio capture passed the functional probe with `failures=0`.
-* WLAN loaded the QCA6490 host driver, associated with the test access point
-  and passed IPv4 and internet connectivity checks.
-* Bluetooth enabled and reached `state: ON`; the controller accepted BLE
-  advertising.
-* USB exposed ADB and the vendor functions at super speed; `/data` accepted
-  a 16 MiB write and read back with the expected SHA-256.
-* `seccam_driver` loads at boot, creates `/dev/seccamtest` and does not
-  produce a kernel warning or crash.
-* The `mtp8350-lahaina.dtb` and `mtp8350-lahainap-mtp-overlay.dtbo` payloads
-  reproduce the DTB and DTBO read from the device byte for byte.
+Runtime GNU build ID: 4ad3b67d49d8163c. All 90 files under
+/vendor/lib/modules and the additional first-stage DRM copy matched
+the build; all 6,319 versioned module imports matched the generated
+export CRCs. DTB index 2 and DTBO index 21 matched the compiled board
+payloads. The latter did not require a write.
 
-## Module policy
+## Functional checks
 
-All 90 modules in the image are built from this tree.  The factory
-`assign_test_driver.ko` and `csptest_driver.ko` are not built and are not
-present: they are factory test drivers that expose no interface used by the
-platform, and the system boots and passes the functional probe without them.
-`seccam_driver.ko` is rebuilt from the reconstructed source and keeps the
-`/dev/seccamtest` interface of the factory module.
+- Android reached sys.boot_completed=1 with Magisk root and one
+  system_server start after normal reboot and an EPM power cycle.
+- Adreno rendering, accelerometer, gyroscope, magnetometer, both
+  cameras, and audio playback and capture passed with failures=0.
+- QCA6490 associated with the access point, and both gateway and public
+  IPv4 replied 4/4 over wlan0.
+- BLE advertisement markers were received in both directions; the
+  Windows scanner received four matching Android reports. GATT
+  traffic and classic Bluetooth audio were not tested.
+- A temporary 16 MiB file on /data verified by SHA-256 and was removed.
+  The user app count and validation app path persisted across the EPM
+  power cycle. The procedure did not flash or format userdata.
+- The USB ADB gadget negotiated SuperSpeed. Host/OTG and unconnected
+  ports were not exercised.
+- The reconstructed SECCAM device node permitted open and close.
+  Secure-world camera operations were not covered.
 
-## Not covered by this unit
+The modem firmware and RMNET drivers were present. Both SIMs were
+ABSENT at rest; calls and mobile data with a carrier were not tested.
+GNSS delivered satellite reports (109 callbacks, up to 16 satellites in
+110 seconds), but no position fix in that test. NFC and fingerprint
+were excluded. Other peripherals requiring an external fixture are
+not covered by these checks.
 
-* Cellular call and data paths: both SIM slots report `ABSENT`, so the
-  modem firmware and `rmnet` interfaces were checked but no operator
-  registration could be performed.
-* GNSS: the receiver reported satellite measurements but no position fix
-  was obtained in the available indoor test location.
-* Fingerprint and NFC: no usable device is exposed by this engineering
-  unit, and the factory baseline does not drive one either.
-* Bluetooth peer transfer: the Android controller accepted BLE advertising,
-  but the Windows test host could not complete a peer connection.
+An earlier UART capture showed an initramfs read error, a VFS
+root-mount panic and entry to 900E. The partition revision in that
+failed boot was not read back. The final matching set did not
+reproduce that failure during the controlled power-cycle check.
 
 ## Issues found and fixed during validation
 
@@ -63,16 +61,13 @@ platform, and the system boots and passes the functional probe without them.
 | camera 0 frames, CSID FIFO overflow | the camera tree was a newer release whose CSID programming differs from the shipped module | `camera-kernel` is the `LA.UM.9.14.r1-16700-LAHAINA.0` release, which matches the vendor CamX ABI |
 | `vendor_boot` failed in first-stage init | the ramdisk contained the complete module set and `camera` was loaded before `/vendor` was mounted | the `vendor_boot` ramdisk carries only `msm_drm.ko`; all other modules load from `/vendor/lib/modules` |
 
-## Image assembly
+## Image layout
 
-The vendor image was assembled on a disposable copy of the original ext4
-image.  Module files were replaced with read-back verification, the SELinux
-label `u:object_r:vendor_file:s0` was applied to every replaced file, and
-`e2fsck -fn` completed without errors.  The AVB hashtree and FEC were
-regenerated with the original salt, SHA-1 block hashes, 4096-byte blocks and
-two FEC roots.  The same procedure applied to the unmodified image reproduced
-the original hashtree bytes exactly.
-
-`vendor_boot` carries only `lib/modules/msm_drm.ko` in its vendor ramdisk; the
-remaining 89 modules live in `/lib/modules` of the `vendor` logical partition.
-Both sets were rebuilt from the same kernel revision.
+vendor_a is a logical partition in super, mounted at /vendor; it
+is written via userspace fastbootd. vendor_boot_a is a separate
+version 3 physical partition. Only msm_drm.ko loads from its
+ramdisk in first-stage init. That same build also appears in the
+90-file /vendor module set, where camera and WLAN are loaded at
+later init stages. Preserve stock module metadata and SELinux labels
+on image copies. The factory-only assign_test_driver.ko and
+csptest_driver.ko are excluded; see the security test-module note.
