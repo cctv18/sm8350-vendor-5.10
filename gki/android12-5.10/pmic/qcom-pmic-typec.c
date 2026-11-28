@@ -165,7 +165,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 
 	ret = fwnode_property_read_string(fwnode, "power-role", &buf);
 	if (!ret) {
-		role = typec_find_port_power_role(buf);
+		role = mtp_typec_find_port_power_role(buf);
 		if (role < 0)
 			role = TYPEC_PORT_SNK;
 	} else {
@@ -175,7 +175,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 
 	ret = fwnode_property_read_string(fwnode, "data-role", &buf);
 	if (!ret) {
-		role = typec_find_port_data_role(buf);
+		role = mtp_typec_find_port_data_role(buf);
 		if (role < 0)
 			role = TYPEC_PORT_UFP;
 	} else {
