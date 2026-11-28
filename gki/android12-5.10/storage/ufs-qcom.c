@@ -4,6 +4,7 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/of_platform.h>
 #include <linux/time.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -1523,6 +1524,42 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.program_key		= ufs_qcom_ice_program_key,
 };
 
+static int ufs_qcom_link_hwkm(struct device *dev)
+{
+	struct platform_device *supplier;
+	struct device_node *np;
+	struct device_link *link;
+	int ret = 0;
+
+	if (!dev->of_node ||
+	    !of_find_property(dev->of_node, "qcom,hwkm-supplier", NULL))
+		return 0;
+
+	np = of_parse_phandle(dev->of_node, "qcom,hwkm-supplier", 0);
+	if (!np)
+		return -EINVAL;
+	if (!of_device_is_compatible(np, "qcom,hwkm")) {
+		of_node_put(np);
+		return -EINVAL;
+	}
+
+	supplier = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!supplier)
+		return -EPROBE_DEFER;
+
+	/* Keep the managed link across deferred probes and supplier rebinds. */
+	link = device_link_add(dev, &supplier->dev, DL_FLAG_AUTOPROBE_CONSUMER);
+	if (!link)
+		ret = -EINVAL;
+	else if (READ_ONCE(link->status) != DL_STATE_CONSUMER_PROBE ||
+		 READ_ONCE(supplier->dev.links.status) != DL_DEV_DRIVER_BOUND)
+		ret = -EPROBE_DEFER;
+	put_device(&supplier->dev);
+
+	return ret;
+}
+
 /**
  * ufs_qcom_probe - probe routine of the driver
  * @pdev: pointer to Platform device handle
@@ -1533,6 +1570,10 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 {
 	int err;
 	struct device *dev = &pdev->dev;
+
+	err = ufs_qcom_link_hwkm(dev);
+	if (err)
+		return err;
 
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
