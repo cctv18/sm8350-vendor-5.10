@@ -14,3 +14,9 @@ This is a source integration step only. It does not provide the board's
 Lahaina HWKM wrapped-key compatibility or claim that existing Android data
 can be mounted. Board DT bindings, power, interconnect, PHY, IOMMU, firmware
 and data-format compatibility must be independently validated before use.
+
+The Qualcomm PDC wake IRQ provider also uses SCM for the secure interrupt
+configuration range. Build its module with this same Kbuild group so its
+private SCM imports can be verified by modpost. Keep the upstream qcom,pdc
+binding and validate the TLMM wakeup parent against the board DT before
+use. This does not establish suspend or resume functionality.
