@@ -1,26 +1,34 @@
-# Lahaina SPMI/PMIC provider modules
+# SPMI and PMIC provider modules
 
-The SM8350 platform describes its PMIC topology under the SPMI arbiter at
-`soc/qcom,spmi@c440000`: PM8350, PM8350B, PM8350C, PMK8350, PMR735A and
-PMR735B.  The GKI kernel keeps `CONFIG_SPMI=y` but leaves
-`CONFIG_SPMI_MSM_PMIC_ARB` unset, so neither the arbiter nor any of the
-PMIC child drivers exist in a stock GKI build.  Without the arbiter the
-regulator, RTC and Type-C providers below have no bus to bind to.
+Source provenance: Android Common Kernel android12-5.10 commit
+4c7c54d5282535632ad82a459d9a58e130a0452c.
 
-| Object | Source | Purpose |
-|---|---|---|
-| `spmi-pmic-arb.ko` | `drivers/spmi/spmi-pmic-arb.c` | SPMI bus controller |
-| `qcom-spmi-pmic.ko` | `drivers/mfd/qcom-spmi-pmic.c` | PMIC revision/child enumeration |
-| `qcom_spmi-regulator.ko` | `drivers/regulator/qcom_spmi-regulator.c` | SPMI regulator providers |
-| `rtc-pm8xxx.ko` | `drivers/rtc/rtc-pm8xxx.c` | PMIC RTC |
-| `qcom-pmic-typec.ko` | `drivers/usb/typec/qcom-pmic-typec.c` | PMIC Type-C port |
+| Local file | Pinned source |
+|---|---|
+| spmi-pmic-arb.c | drivers/spmi/spmi-pmic-arb.c |
+| spmi-pmic-mfd.c | drivers/mfd/qcom-spmi-pmic.c |
+| spmi-regmap.c | drivers/base/regmap/regmap-spmi.c |
+| qcom_spmi-regulator.c | drivers/regulator/qcom_spmi-regulator.c |
+| rtc-pm8xxx.c | drivers/rtc/rtc-pm8xxx.c |
+| pmic-typec.c | drivers/usb/typec/qcom-pmic-typec.c |
 
-All five files are unmodified copies of the corresponding files in the
-Android Common Kernel `android12-5.10` branch at
-`4c7c54d5282535632ad82a459d9a58e130a0452c`; the Kbuild file only groups
-them into out-of-tree modules.  Keeping them here lets the vendor tree
-supply the PMIC stack without patching the GKI kernel, so the kernel can
-still be replaced independently.
+The arbiter, MFD, regmap bus, regulator and RTC implementation files are
+unchanged. The Type-C source calls local role-name parsers instead of the
+unexported typec_find_port_power_role and typec_find_port_data_role helpers.
+The local parsers retain the corresponding source/destination enum mapping.
+Composite module names differ from constituent object names as required by
+Kbuild. The regmap SPMI implementation is linked into the MFD because the
+pinned GKI does not supply it.
 
-Load order matters: `spmi-pmic-arb` must be probed before
-`qcom-spmi-pmic`, and both before the regulator, RTC and Type-C drivers.
+The legacy board tree describes a downstream SPMI-v2 child model and PMIC
+peripherals. Native driver matches must be verified individually. Building
+these modules does not prove that the native PMIC MFD recognizes each board
+child, that the RTC layout matches or that the PM8150B Type-C implementation
+supports the PM8350B/firmware-managed connection. Do not relabel incompatible
+PMIC children to make a probe succeed.
+
+Load the arbiter before its MFD and child providers. Check actual SPMI bus
+and child bindings, read-only PMIC revision and RTC observations. Preserve
+firmware power ownership and reserved peripheral permissions. Initial board
+qualification has not yet reached these drivers; an earlier diagnostic init
+failed during ELF loading before any module code executed.
