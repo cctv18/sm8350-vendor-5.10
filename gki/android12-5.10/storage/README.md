@@ -27,3 +27,19 @@ upstream d8498b1e4ecc75d023c59acb30e15e3d8d8f07ea to the equivalent dispatch
 site in 5.10. The module does not bind the legacy qcom,qsmmu-v500 node.
 The board's TBU resources, IOMMU stream mapping and policy must be resolved
 and validated separately. This is not a replacement for DMA isolation.
+
+The early board DT now selects the native qcom,sm8350-smmu-500 and
+arm,mmu-500 implementation for the application SMMU. The same-hardware
+upstream binding is present in ACK android14-6.1 at
+ dd2874e8da554a477f07d28d622ef621f6a3dc6c. Legacy TBU and ACTLR properties
+are retained in source but are not interpreted by the native driver;
+no downstream secure-domain, multimedia isolation or fault-handling
+compatibility is implied by a successful storage probe.
+
+The boot DTB and selected board DTBO must be packaged together. The original
+board overlay replaces the PHY compatible with qcom,ufs-phy-qmp-v4-lahaina,
+which does not match the native qcom,sm8350-qmp-ufs-phy module. Updating
+only the base DTB leaves this incompatible override active. The matching
+adapted board overlay has been observed to bind QMP PHY and UFS with a
+Gear-3 two-lane HS-B link using only rebuilt early providers. No userdata
+mount, Android boot or full hardware acceptance follows from that probe.
