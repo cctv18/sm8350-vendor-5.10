@@ -20,3 +20,10 @@ configuration range. Build its module with this same Kbuild group so its
 private SCM imports can be verified by modpost. Keep the upstream qcom,pdc
 binding and validate the TLMM wakeup parent against the board DT before
 use. This does not establish suspend or resume functionality.
+
+The ARM SMMU units come from ACK 4c7c54d5282535632ad82a459d9a58e130a0452c.
+The Qualcomm implementation selector backports the SM8350 match from
+upstream d8498b1e4ecc75d023c59acb30e15e3d8d8f07ea to the equivalent dispatch
+site in 5.10. The module does not bind the legacy qcom,qsmmu-v500 node.
+The board's TBU resources, IOMMU stream mapping and policy must be resolved
+and validated separately. This is not a replacement for DMA isolation.
