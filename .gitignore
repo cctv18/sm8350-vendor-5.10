@@ -6,4 +6,9 @@
 *.lto.o
 .*.cmd
 modules.order
-Module.symvers
+Module.symvers.*.o.d
+*.o.d
+*.lds
+*.symversions
+modules-only.symvers
+*.mod.o
