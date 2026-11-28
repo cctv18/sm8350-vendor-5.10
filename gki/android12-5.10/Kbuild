@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m := clk/ epss-l3/ geni/ phy/ pinctrl/qcom/ rpmh/ storage/
+obj-m := clk/ epss-l3/ geni/ ice-hwkm/ phy/ pinctrl/qcom/ rpmh/ storage/
