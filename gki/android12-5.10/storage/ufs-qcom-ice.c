@@ -6,9 +6,12 @@
  * Copyright 2019 Google LLC
  */
 
+#include <linux/crypto-qti-common.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/qcom_scm.h>
 
+#include "../ice-hwkm/crypto-qti-platform.h"
 #include "ufshcd-crypto.h"
 #include "ufs-qcom.h"
 
@@ -92,6 +95,169 @@ static bool qcom_ice_supported(struct ufs_qcom_host *host)
 	return true;
 }
 
+/* Lahaina uses HWKM to preserve the original wrapped-key storage format. */
+static int ufs_qcom_hwkm_program(struct blk_keyslot_manager *ksm,
+				 const struct blk_crypto_key *key,
+				 unsigned int slot)
+{
+	struct ufs_hba *hba = container_of(ksm, struct ufs_hba, ksm);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	unsigned int dus = key->crypto_cfg.data_unit_size;
+	unsigned int mask = dus / 512;
+	int i, err;
+
+	err = READ_ONCE(host->hwkm_enable_err);
+	if (err)
+		return err;
+
+	if (!key->crypto_cfg.is_hw_wrapped ||
+	    key->crypto_cfg.crypto_mode != BLK_ENCRYPTION_MODE_AES_256_XTS ||
+	    dus < 512 || mask > U8_MAX || !is_power_of_2(dus) ||
+	    slot >= ksm->num_slots)
+		return -EINVAL;
+
+	for (i = 0; i < hba->crypto_capabilities.num_crypto_cap; i++) {
+		const union ufs_crypto_cap_entry *cap = &hba->crypto_cap_array[i];
+
+		if (cap->algorithm_id != UFS_CRYPTO_ALG_AES_XTS ||
+		    cap->key_size != UFS_CRYPTO_KEY_SIZE_256 ||
+		    !(cap->sdus_mask & mask))
+			continue;
+		err = ufshcd_hold(hba, false);
+		if (err)
+			return err;
+		err = crypto_qti_keyslot_program(host->hwkm_ice, key, slot,
+						 mask, i);
+		ufshcd_release(hba);
+		return err;
+	}
+
+	return -EOPNOTSUPP;
+}
+
+static int ufs_qcom_hwkm_evict(struct blk_keyslot_manager *ksm,
+			       const struct blk_crypto_key *key,
+			       unsigned int slot)
+{
+	struct ufs_hba *hba = container_of(ksm, struct ufs_hba, ksm);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err;
+
+	err = READ_ONCE(host->hwkm_enable_err);
+	if (err)
+		return err;
+
+	if (slot >= ksm->num_slots)
+		return -EINVAL;
+
+	err = ufshcd_hold(hba, false);
+	if (err)
+		return err;
+	err = crypto_qti_keyslot_evict(host->hwkm_ice, slot);
+	ufshcd_release(hba);
+	return err;
+}
+
+static int ufs_qcom_hwkm_derive(struct blk_keyslot_manager *ksm,
+				const u8 *wrapped_key, unsigned int wrapped_size,
+				u8 *secret, unsigned int secret_size)
+{
+	struct ufs_hba *hba = container_of(ksm, struct ufs_hba, ksm);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err;
+
+	err = READ_ONCE(host->hwkm_enable_err);
+	if (err)
+		return err;
+
+	err = ufshcd_hold(hba, false);
+	if (err)
+		return err;
+	err = crypto_qti_derive_raw_secret(host->hwkm_ice, wrapped_key,
+					   wrapped_size, secret, secret_size);
+	ufshcd_release(hba);
+	return err;
+}
+
+static const struct blk_ksm_ll_ops ufs_qcom_hwkm_ops = {
+	.keyslot_program = ufs_qcom_hwkm_program,
+	.keyslot_evict = ufs_qcom_hwkm_evict,
+	.derive_raw_secret = ufs_qcom_hwkm_derive,
+};
+
+static int ufs_qcom_hwkm_init(struct ufs_qcom_host *host)
+{
+	struct ufs_hba *hba = host->hba;
+	struct device *dev = hba->dev;
+	struct platform_device *pdev = to_platform_device(dev);
+	struct resource *res;
+	void __iomem *ice, *hwkm;
+	unsigned int modes = 0;
+	int i, err;
+
+	if (!(ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES) &
+	      MASK_CRYPTO_SUPPORT))
+		return -EOPNOTSUPP;
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ufs_ice");
+	if (!res)
+		return -EINVAL;
+	ice = devm_ioremap_resource(dev, res);
+	if (IS_ERR(ice))
+		return PTR_ERR(ice);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ufs_ice_hwkm");
+	if (!res)
+		return -EINVAL;
+	hwkm = devm_ioremap_resource(dev, res);
+	if (IS_ERR(hwkm))
+		return PTR_ERR(hwkm);
+
+	err = crypto_qti_init_crypto(dev, ice, hwkm, &host->hwkm_ice);
+	if (err)
+		return err;
+
+	hba->crypto_capabilities.reg_val = cpu_to_le32(ufshcd_readl(hba,
+								 REG_UFS_CCAP));
+	hba->crypto_cfg_register = hba->crypto_capabilities.config_array_ptr * 0x100;
+	hba->crypto_cap_array = devm_kcalloc(dev,
+					    hba->crypto_capabilities.num_crypto_cap,
+					    sizeof(*hba->crypto_cap_array), GFP_KERNEL);
+	if (!hba->crypto_cap_array)
+		return -ENOMEM;
+	for (i = 0; i < hba->crypto_capabilities.num_crypto_cap; i++) {
+		union ufs_crypto_cap_entry *cap = &hba->crypto_cap_array[i];
+
+		cap->reg_val = cpu_to_le32(ufshcd_readl(hba, REG_UFS_CRYPTOCAP +
+						       i * sizeof(__le32)));
+		if (cap->algorithm_id == UFS_CRYPTO_ALG_AES_XTS &&
+		    cap->key_size == UFS_CRYPTO_KEY_SIZE_256)
+			modes |= cap->sdus_mask * 512;
+	}
+	if (!modes)
+		return -EOPNOTSUPP;
+
+	err = devm_blk_ksm_init(dev, &hba->ksm,
+			       hba->crypto_capabilities.config_count + 1);
+	if (err)
+		return err;
+	hba->ksm.ksm_ll_ops = ufs_qcom_hwkm_ops;
+	hba->ksm.crypto_modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS] = modes;
+	hba->ksm.max_dun_bytes_supported = 8;
+	hba->ksm.features = BLK_CRYPTO_FEATURE_WRAPPED_KEYS;
+	hba->ksm.dev = dev;
+	WRITE_ONCE(host->hwkm_enable_err, -EAGAIN);
+	hba->quirks |= UFSHCD_QUIRK_CUSTOM_KEYSLOT_MANAGER;
+	return 0;
+}
+
+void ufs_qcom_ice_reset(struct ufs_qcom_host *host)
+{
+	if (host->hwkm_ice) {
+		WRITE_ONCE(host->hwkm_enable_err, -EAGAIN);
+		crypto_qti_disable_platform(host->hwkm_ice);
+	}
+}
+
 int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 {
 	struct ufs_hba *hba = host->hba;
@@ -99,6 +265,9 @@ int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct resource *res;
 	int err;
+
+	if (of_property_read_bool(dev->of_node, "qcom,hwkm-supplier"))
+		return ufs_qcom_hwkm_init(host);
 
 	if (!(ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES) &
 	      MASK_CRYPTO_SUPPORT))
@@ -163,6 +332,8 @@ int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 {
 	if (!(host->hba->caps & UFSHCD_CAP_CRYPTO))
 		return 0;
+	if (host->hwkm_ice)
+		return crypto_qti_enable(host->hwkm_ice);
 	qcom_ice_low_power_mode_enable(host);
 	qcom_ice_optimization_enable(host);
 	return ufs_qcom_ice_resume(host);
@@ -192,6 +363,8 @@ int ufs_qcom_ice_resume(struct ufs_qcom_host *host)
 	if (!(host->hba->caps & UFSHCD_CAP_CRYPTO))
 		return 0;
 
+	if (host->hwkm_ice)
+		return crypto_qti_resume(host->hwkm_ice);
 	err = qcom_ice_wait_bist_status(host);
 	if (err) {
 		dev_err(host->hba->dev, "BIST status error (%d)\n", err);

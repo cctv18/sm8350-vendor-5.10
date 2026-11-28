@@ -365,19 +365,31 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 
 	switch (status) {
 	case PRE_CHANGE:
-		ufs_qcom_power_up_sequence(hba);
+		ufs_qcom_ice_reset(host);
+		err = ufs_qcom_power_up_sequence(hba);
+		if (err && host->hwkm_ice) {
+			WRITE_ONCE(host->hwkm_enable_err, err);
+			break;
+		}
 		/*
 		 * The PHY PLL output is the source of tx/rx lane symbol
 		 * clocks, hence, enable the lane clocks only after PHY
 		 * is initialized.
 		 */
 		err = ufs_qcom_enable_lane_clks(host);
+		if (host->hwkm_ice) {
+			/* The core reprograms keyslots before POST_CHANGE. */
+			if (!err)
+				err = ufs_qcom_ice_enable(host);
+			WRITE_ONCE(host->hwkm_enable_err, err);
+		}
 		break;
 	case POST_CHANGE:
 		/* check if UFS PHY moved from DISABLED to HIBERN8 */
 		err = ufs_qcom_check_hibern8(hba);
 		ufs_qcom_enable_hw_clk_gating(hba);
-		ufs_qcom_ice_enable(host);
+		if (!host->hwkm_ice)
+			ufs_qcom_ice_enable(host);
 		break;
 	default:
 		dev_err(hba->dev, "%s: invalid status %d\n", __func__, status);
@@ -570,6 +582,12 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 
 		break;
 	case POST_CHANGE:
+		/* HCE ignores the return value of the variant callback. */
+		if (host->hwkm_ice) {
+			err = READ_ONCE(host->hwkm_enable_err);
+			if (err)
+				goto out;
+		}
 		ufs_qcom_link_startup_post_change(hba);
 		break;
 	default:
@@ -604,6 +622,8 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 		 */
 		ufs_qcom_disable_lane_clks(host);
 		phy_power_off(phy);
+
+		ufs_qcom_ice_reset(host);
 
 		/* reset the connected UFS device during power down */
 		ufs_qcom_device_reset_ctrl(hba, true);

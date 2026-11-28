@@ -223,6 +223,8 @@ struct ufs_qcom_host {
 	struct ufs_hw_version hw_ver;
 #ifdef CONFIG_SCSI_UFS_CRYPTO
 	void __iomem *ice_mmio;
+	void *hwkm_ice;
+	int hwkm_enable_err;
 #endif
 
 	u32 dev_ref_clk_en_mask;
@@ -265,6 +267,7 @@ static inline bool ufs_qcom_cap_qunipro(struct ufs_qcom_host *host)
 
 #ifdef CONFIG_SCSI_UFS_CRYPTO
 int ufs_qcom_ice_init(struct ufs_qcom_host *host);
+void ufs_qcom_ice_reset(struct ufs_qcom_host *host);
 int ufs_qcom_ice_enable(struct ufs_qcom_host *host);
 int ufs_qcom_ice_resume(struct ufs_qcom_host *host);
 int ufs_qcom_ice_program_key(struct ufs_hba *hba,
@@ -282,6 +285,7 @@ static inline int ufs_qcom_ice_resume(struct ufs_qcom_host *host)
 {
 	return 0;
 }
+static inline void ufs_qcom_ice_reset(struct ufs_qcom_host *host) {}
 #define ufs_qcom_ice_program_key NULL
 #endif /* !CONFIG_SCSI_UFS_CRYPTO */
 
