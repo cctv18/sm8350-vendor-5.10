@@ -210,14 +210,24 @@ int crypto_qti_invalidate_key(struct crypto_vops_qti_entry *ice_entry,
 		return err;
 	}
 
+	if (!(ice_entry->flags & QTI_HWKM_INIT_DONE)) {
+		err = qti_hwkm_init(ice_entry->hwkm_slave_mmio_base);
+		if (err)
+			goto disable_clocks;
+		ice_entry->flags |= QTI_HWKM_INIT_DONE;
+	}
+
 	/* Clear key from ICE keyslot */
 	err = crypto_qti_hwkm_evict_slot(KEYMANAGER_ICE_MAP_SLOT(slot), true);
-	if (err) {
+	if (err == SLOT_EMPTY_ERROR) {
+		err = 0;
+	} else if (err) {
 		pr_err("%s: Error with key clear %d, slot %d\n",
 				__func__, err, slot);
 		err =  -EINVAL;
 	}
 
+disable_clocks:
 	qti_hwkm_clocks(false);
 
 	return err;
