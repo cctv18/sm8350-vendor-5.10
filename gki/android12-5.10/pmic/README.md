@@ -47,3 +47,42 @@ pinctrl_dev member access. No PMIC identity is relabeled to an older part.
 The native arbiter v5 and all six SPMI MFD slave devices have been observed
 to bind on the board. Child GPIO and RTC behavior remains under separate
 qualification. Module insertion alone is not a child-function result.
+
+## Same-hardware ADC7, temperature alarm and SDAM providers
+
+The following files originate from Qualcomm CodeLinaro
+clo/la/kernel/msm-5.10, branch kernel.lnx.5.10.r1-rel, commit
+f0d3a745fcd8d11ba17e0747b72ed337c174def4:
+
+| Local file | Upstream path |
+|---|---|
+| spmi-adc5.c | drivers/iio/adc/qcom-spmi-adc5.c |
+| qcom-vadc-common.c | drivers/iio/adc/qcom-vadc-common.c |
+| qcom-vadc-common.h | drivers/iio/adc/qcom-vadc-common.h |
+| qcom,spmi-vadc.h | include/dt-bindings/iio/qcom,spmi-vadc.h |
+| adc-tm-clients.h | include/linux/adc-tm-clients.h |
+| qcom-spmi-temp-alarm.c | drivers/thermal/qcom/qcom-spmi-temp-alarm.c |
+| qcom-spmi-sdam.c | drivers/nvmem/qcom-spmi-sdam.c |
+
+The ADC7 channel and scaling tables include the charger, SMB139x and
+current-feedback inputs described by the board tree but missing from the
+pinned common-kernel ADC driver. Local header includes keep this dependency
+set together without overriding common-kernel headers. The channel-array
+bound check rejects the first index beyond the array. The RAW read callback
+is retained alongside PROCESSED reads for existing IIO consumers.
+
+The temperature-alarm driver retains PMIC7 TEMP_DAC and TEMP_LITE support.
+Trip type and temperature are obtained through thermal-zone public callbacks,
+not by copying the kernel-private thermal_trip layout or thermal_core.h.
+The exported OF trip-count and validity helpers are declared with their
+original prototypes. SDAM is unchanged from the pinned implementation.
+
+Load the PMIC arbiter and MFD, then the GPIO providers before the ADC.
+Temperature-alarm consumers follow the ADC. On-board early-boot observations
+have returned integers for all 35 original IIO input files, five PMIC thermal
+temperatures and read-only four-byte SDAM windows on seven devices. They do
+not certify all readings or thermal interrupt/shutdown policy. In particular,
+the wireless-charger thermistor differs from the original Android baseline
+and remains under investigation; charger/ADC-TM consumers are not yet fully
+ported. Do not treat module insertion, CRC matching or a diagnostic ramdisk
+boot as complete Android or whole-device qualification.

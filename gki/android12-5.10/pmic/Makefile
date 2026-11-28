@@ -13,3 +13,7 @@ qcom-spmi-pmic-y := spmi-pmic-mfd.o spmi-regmap.o
 qcom-pmic-typec-y := pmic-typec.o typec-roles.o
 
 obj-m += pinctrl-spmi-gpio.o
+
+# ADC5/7 uses the same pinned VADC helpers as its channel metadata.
+obj-m += qcom-spmi-adc5.o qcom-spmi-temp-alarm.o qcom-spmi-sdam.o
+qcom-spmi-adc5-y := spmi-adc5.o qcom-vadc-common.o
