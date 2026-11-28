@@ -8914,15 +8914,26 @@
 		};
 
 		ufsphy_mem@1d87000 {
-			reg = <0x1d87000 0xe10>;
-			reg-names = "phy_mem";
-			#phy-cells = <0x00>;
-			lanes-per-direction = <0x02>;
-			clock-names = "ref_clk_src\0ref_aux_clk";
+			reg = <0x1d87000 0x1c4>;
+			clock-names = "ref\0ref_aux";
 			clocks = <0x38 0x00 0x31 0xa6>;
 			resets = <0x8f 0x00>;
 			status = "disabled";
-			phandle = <0x90>;
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+			reset-names = "ufsphy";
+
+			phy@1d87400 {
+				reg = <0x0 0x1d87400 0x0 0x188>,
+				      <0x0 0x1d87600 0x0 0x200>,
+				      <0x0 0x1d87c00 0x0 0x200>,
+				      <0x0 0x1d87800 0x0 0x188>,
+				      <0x0 0x1d87a00 0x0 0x200>;
+				#phy-cells = <0>;
+				#clock-cells = <0>;
+				phandle = <0x90>;
+			};
 		};
 
 		ufshc@1d84000 {

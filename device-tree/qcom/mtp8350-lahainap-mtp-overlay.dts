@@ -7977,16 +7977,16 @@
 	};
 
 	fragment@63 {
-		target = <0xffffffff>;
+		target-path = "/soc/ufsphy_mem@1d87000";
 
 		__overlay__ {
-			compatible = "qcom,ufs-phy-qmp-v4-lahaina";
+			compatible = "qcom,sm8350-qmp-ufs-phy";
 			vdda-phy-supply = <0xffffffff>;
 			vdda-phy-always-on;
 			vdda-pll-supply = <0xffffffff>;
 			vdda-phy-max-microamp = <0x165d0>;
 			vdda-pll-max-microamp = <0x4a38>;
-			status = "ok";
+			status = "okay";
 		};
 	};
 
@@ -9165,7 +9165,6 @@
 		pm8350c_l6 = "/fragment@62/__overlay__:vdd-io-supply:0";
 		sdc2_on = "/fragment@62/__overlay__:pinctrl-0:0";
 		sdc2_off = "/fragment@62/__overlay__:pinctrl-1:0";
-		ufsphy_mem = "/fragment@63:target:0";
 		pm8350_l5 = "/fragment@63/__overlay__:vdda-phy-supply:0";
 		pm8350_l6 = "/fragment@63/__overlay__:vdda-pll-supply:0";
 		ufshc_mem = "/fragment@64:target:0";
