@@ -12,8 +12,8 @@ Source provenance: Android Common Kernel android12-5.10 commit
 | rtc-pm8xxx.c | drivers/rtc/rtc-pm8xxx.c |
 | pmic-typec.c | drivers/usb/typec/qcom-pmic-typec.c |
 
-The arbiter, MFD, regmap bus, regulator and RTC implementation files are
-unchanged. The Type-C source calls local role-name parsers instead of the
+The arbiter, MFD, regmap bus and regulator implementation files are
+unchanged; RTC and GPIO additions are described below. The Type-C source calls local role-name parsers instead of the
 unexported typec_find_port_power_role and typec_find_port_data_role helpers.
 The local parsers retain the corresponding source/destination enum mapping.
 Composite module names differ from constituent object names as required by
@@ -32,3 +32,18 @@ and child bindings, read-only PMIC revision and RTC observations. Preserve
 firmware power ownership and reserved peripheral permissions. Initial board
 qualification has not yet reached these drivers; an earlier diagnostic init
 failed during ELF loading before any module code executed.
+
+The RTC now includes PMK8350 register data from upstream commit
+c8f0ca8b7a4b91f637ccd9a55f37dbac73d6f6bf. The GPIO implementation is based
+on the pinned 5.10 driver with same-hardware matches from
+57c0a4f0a071be916e534d6f6e52dcf0cd8df8ba, parent SID/peripheral IRQ
+translation from d36a97736b2cc9b13db0dfdf6f32b115ec193614, LV/MV subtype
+support from 4af95d0937144d6df1b4f262d311cf2e0ace569a and corrected drive
+strength encoding from 723e8462a4fe7138bacac528dcdc7d4484c690fd.
+The copied pinctrl-utils.h is from the same pinned 5.10 source. The vendor
+GPIO state retains its own pinctrl descriptor, avoiding private GKI
+pinctrl_dev member access. No PMIC identity is relabeled to an older part.
+
+The native arbiter v5 and all six SPMI MFD slave devices have been observed
+to bind on the board. Child GPIO and RTC behavior remains under separate
+qualification. Module insertion alone is not a child-function result.

@@ -11,3 +11,5 @@ obj-m := spmi-pmic-arb.o qcom_spmi-regulator.o rtc-pm8xxx.o
 obj-m += qcom-spmi-pmic.o qcom-pmic-typec.o
 qcom-spmi-pmic-y := spmi-pmic-mfd.o spmi-regmap.o
 qcom-pmic-typec-y := pmic-typec.o typec-roles.o
+
+obj-m += pinctrl-spmi-gpio.o
