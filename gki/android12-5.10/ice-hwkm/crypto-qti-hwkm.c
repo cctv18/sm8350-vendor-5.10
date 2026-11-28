@@ -237,7 +237,7 @@ int crypto_qti_derive_raw_secret_platform(
 	struct hwkm_cmd cmd_read;
 	struct hwkm_rsp rsp_unwrap;
 	struct hwkm_rsp rsp_kdf;
-	struct hwkm_rsp rsp_read;
+	struct hwkm_rsp rsp_read = {};
 
 	struct hwkm_key_policy policy_kdf = {
 		.security_lvl = SW_KEY,
@@ -326,6 +326,7 @@ int crypto_qti_derive_raw_secret_platform(
 		pr_err("%s: Error deriving secret %d, slot %d\n", __func__,
 					err_program, RAW_SECRET_KEYSLOT);
 		err_program = -EINVAL;
+		goto clear_slots;
 	}
 
 	//Read the KDF key for raw secret
@@ -336,9 +337,17 @@ int crypto_qti_derive_raw_secret_platform(
 	if (err_program) {
 		pr_err("%s: Error with key read %d\n", __func__, err_program);
 		err_program = -EINVAL;
+		goto clear_slots;
 	}
-	memcpy(secret, rsp_read.rdwr.key, rsp_read.rdwr.sz);
+	if (rsp_read.rdwr.sz != secret_size ||
+	    secret_size > sizeof(rsp_read.rdwr.key)) {
+		err_program = -EINVAL;
+		goto clear_slots;
+	}
+	memcpy(secret, rsp_read.rdwr.key, secret_size);
 
+clear_slots:
+	memzero_explicit(&rsp_read, sizeof(rsp_read));
 	err_clear = crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
 	if (err_clear)
 		pr_err("%s: GP slot clear %d\n", __func__, err_clear);
