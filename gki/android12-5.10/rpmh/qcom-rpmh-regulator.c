@@ -15,8 +15,8 @@
 #include <linux/regulator/machine.h>
 #include <linux/regulator/of_regulator.h>
 
-#include <soc/qcom/cmd-db.h>
-#include <soc/qcom/rpmh.h>
+#include "cmd-db-api.h"
+#include "rpmh-api.h"
 
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 
