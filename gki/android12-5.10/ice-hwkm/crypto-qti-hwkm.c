@@ -37,6 +37,12 @@ union crypto_cfg {
 	};
 };
 
+static bool crypto_qti_wrapped_size_valid(unsigned int size)
+{
+	return size == KEY_WRAPPED_SIZE ||
+	       size == KEY_WRAPPED_SIZE + RAW_SECRET_SIZE;
+}
+
 static int crypto_qti_hwkm_evict_slot(unsigned int slot, bool double_key)
 {
 	struct hwkm_cmd cmd_clear;
@@ -77,7 +83,7 @@ int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 	};
 	union crypto_cfg cfg;
 
-	if ((key->size) <= RAW_SECRET_SIZE) {
+	if (!crypto_qti_wrapped_size_valid(key->size)) {
 		pr_err("%s: Incorrect key size %d\n", __func__, key->size);
 		return -EINVAL;
 	}
@@ -253,6 +259,10 @@ int crypto_qti_derive_raw_secret_platform(
 		.km_swc_en = true,
 		.km_child_key_policy_en = true,
 	};
+
+	if (!crypto_qti_wrapped_size_valid(wrapped_key_size) ||
+	    secret_size != RAW_SECRET_SIZE)
+		return -EINVAL;
 
 	if (wrapped_key_size != KEY_WRAPPED_SIZE) {
 		memcpy(secret, wrapped_key, secret_size);
