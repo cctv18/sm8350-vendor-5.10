@@ -15,6 +15,8 @@
 #include <linux/usb/role.h>
 #include <linux/usb/typec_mux.h>
 
+#include "typec-roles.h"
+
 #define TYPEC_MISC_STATUS		0xb
 #define CC_ATTACHED			BIT(0)
 #define CC_ORIENTATION			BIT(1)
