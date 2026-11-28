@@ -412,7 +412,7 @@ int crypto_qti_keyslot_program(void *priv_data,
 			       unsigned int slot,
 			       u8 data_unit_mask, int capid)
 {
-	int err = 0;
+	int err, cleanup_err;
 	struct crypto_vops_qti_entry *ice_entry;
 
 	ice_entry = (struct crypto_vops_qti_entry *) priv_data;
@@ -425,12 +425,10 @@ int crypto_qti_keyslot_program(void *priv_data,
 				data_unit_mask, capid);
 	if (err) {
 		pr_err("%s: program key failed with error %d\n", __func__, err);
-		err = crypto_qti_invalidate_key(ice_entry, slot);
-		if (err) {
+		cleanup_err = crypto_qti_invalidate_key(ice_entry, slot);
+		if (cleanup_err)
 			pr_err("%s: invalidate key failed with error %d\n",
-				__func__, err);
-			return err;
-		}
+			       __func__, cleanup_err);
 	}
 
 	return err;
