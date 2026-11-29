@@ -23,6 +23,8 @@ int rpmh_invalidate(const struct device *dev);
 
 int rpmh_mode_solver_set(const struct device *dev, bool enable);
 
+int rpmh_write_sleep_and_wake(const struct device *dev);
+
 int rpmh_ctrlr_idle(const struct device *dev);
 
 int rpmh_write_pdc_data(const struct device *dev,
