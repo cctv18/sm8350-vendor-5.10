@@ -636,30 +636,6 @@ static struct regmap_config gdsc_regmap_config = {
 	.fast_io    = true,
 };
 
-void gdsc_debug_print_regs(struct regulator *regulator)
-{
-	struct gdsc *sc = regulator_get_drvdata(regulator);
-	uint32_t regvals[3] = {0};
-	int ret;
-
-	if (!sc) {
-		pr_err("Failed to get GDSC Handle\n");
-		return;
-	}
-
-	ret = regmap_bulk_read(sc->regmap, REG_OFFSET, regvals,
-			gdsc_regmap_config.max_register ? 3 : 1);
-	if (ret) {
-		pr_err("Failed to read %s registers\n", sc->rdesc.name);
-		return;
-	}
-
-	pr_info("Dumping %s Registers:\n", sc->rdesc.name);
-	pr_info("GDSCR: 0x%.8x CFG: 0x%.8x CFG2: 0x%.8x\n",
-			regvals[0], regvals[1], regvals[2]);
-}
-EXPORT_SYMBOL(gdsc_debug_print_regs);
-
 static int gdsc_parse_dt_data(struct gdsc *sc, struct device *dev,
 				struct regulator_init_data **init_data)
 {
