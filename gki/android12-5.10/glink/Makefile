@@ -10,3 +10,5 @@ obj-m += glink-probe.o qcom-glink-spss.o
 glink-probe-y := glink_probe.o
 qcom-glink-spss-y := qcom_glink_spss.o
 ccflags-y += -I$(src)/../pil/include -DCONFIG_RPMSG_QCOM_GLINK_SPSS=1
+
+obj-m += msm_glink_ssr.o

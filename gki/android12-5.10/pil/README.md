@@ -38,9 +38,10 @@ subsys-pil-tz. Supply original matching firmware from a read-only mount.
 
 Do not infer function from module insertion success. Peripheral-loader init
 clears volatile PIL IMEM bookkeeping. Secure-buffer registration does not
-exercise ownership assignment. The board GLINK lifecycle still requires an
-adapter for its separate qcom,glink nodes; registering SMEM alone does not
-start it. No remote firmware is automatically started by the provider test.
+exercise ownership assignment. The GLINK directory supplies the board lifecycle adapter for separate
+qcom,glink nodes. Registering SMEM alone does not start it; use that adapter
+and its explicit start contract. No remote firmware is automatically started
+by merely loading the PIL providers.
 
 ## Observations and remaining work
 
