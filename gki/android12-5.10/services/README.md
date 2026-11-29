@@ -41,3 +41,7 @@ at offsets 0, 2 and 4, validated names, instance IDs and service data, then
 unloaded cleanly. The peers were local diagnostic QMI services, not modem or
 DSP firmware. This does not qualify real PDR recovery, service restart,
 suspend, Android integration or a complete GKI release.
+
+Callback owners can use service_locator_sync after stopping new submissions
+to drain the private locator workqueue before unloading. Never call it from
+a locator callback; requests can wait for their documented remote timeout.

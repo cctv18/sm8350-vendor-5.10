@@ -363,6 +363,13 @@ int find_subsys(const char *pd_path, char *subsys)
 }
 EXPORT_SYMBOL(find_subsys);
 
+void service_locator_sync(void)
+{
+	/* Callers must stop submitting requests before draining their callbacks. */
+	flush_workqueue(locator_wq);
+}
+EXPORT_SYMBOL(service_locator_sync);
+
 static int __init service_locator_init(void)
 {
 	locator_wq = alloc_ordered_workqueue("servloc", 0);

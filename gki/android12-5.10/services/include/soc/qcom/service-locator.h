@@ -63,6 +63,9 @@ struct notifier_block;
  * by the service locator.
  * Returns 0 on success; otherwise a value < 0 if no valid subsystem is found.
  */
+/* Stop submitting requests before draining callbacks. Never call from a callback. */
+void service_locator_sync(void);
+
 int get_service_location(const char *client_name, const char *service_name,
 		struct notifier_block *locator_nb);
 
