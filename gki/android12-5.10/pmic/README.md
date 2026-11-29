@@ -106,3 +106,19 @@ ADC-TM while the original Android baseline is about 24 C. Loading ADC-TM is
 therefore not a demonstrated fix for that discrepancy. Thermal interrupt,
 threshold notification, suspend and shutdown behavior still require separate
 qualification; keep the original protection policy enabled throughout.
+
+## V5 peripheral write ownership
+
+Restore the write-EE check in pmic_arb_offset_v5 from Qualcomm CodeLinaro
+clo/la/kernel/msm-5.10, commit f0d3a745fcd8d11ba17e0747b72ed337c174def4,
+drivers/spmi/spmi-pmic-arb.c. The same check exists in the original board
+kernel. Reject foreign-EE writes with EPERM before touching the APID write
+window. Observer reads remain allowed and owned writes keep their offsets.
+Do not change firmware ownership or use another execution environment to
+bypass a rejected access. A diagnostic write to the foreign GPIO2 peripheral
+has demonstrated why an unchecked MMIO write can cause a fatal bus abort.
+This guard is not a workaround for the wireless thermistor discrepancy.
+
+Run check-owner-offset.py with the driver source and a disposable host-output
+directory to check foreign writes, observer reads, owned offsets and missing
+PPIDs using the actual extracted offset function.
