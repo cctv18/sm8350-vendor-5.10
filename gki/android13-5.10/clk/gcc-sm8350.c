@@ -3452,59 +3452,7 @@ static struct clk_branch gcc_video_axi1_clk = {
 	},
 };
 
-/* Keep the legacy multimedia consumers on the critical gates. */
-static struct clk_branch gcc_camera_ahb_clk = {
-	.halt_reg = 0x26004,
-	.halt_check = BRANCH_HALT_DELAY,
-	.hwcg_reg = 0x26004,
-	.hwcg_bit = 1,
-	.clkr = {
-		.enable_reg = 0x26004,
-		.enable_mask = BIT(0),
-		.hw.init = &(struct clk_init_data){
-			.name = "gcc_camera_ahb_clk",
-			.flags = CLK_IS_CRITICAL,
-			.ops = &clk_branch2_ops,
-		},
-	},
-};
-
-static struct clk_branch gcc_disp_ahb_clk = {
-	.halt_reg = 0x27004,
-	.halt_check = BRANCH_HALT_DELAY,
-	.hwcg_reg = 0x27004,
-	.hwcg_bit = 1,
-	.clkr = {
-		.enable_reg = 0x27004,
-		.enable_mask = BIT(0),
-		.hw.init = &(struct clk_init_data){
-			.name = "gcc_disp_ahb_clk",
-			.flags = CLK_IS_CRITICAL,
-			.ops = &clk_branch2_ops,
-		},
-	},
-};
-
-static struct clk_branch gcc_video_ahb_clk = {
-	.halt_reg = 0x28004,
-	.halt_check = BRANCH_HALT_DELAY,
-	.hwcg_reg = 0x28004,
-	.hwcg_bit = 1,
-	.clkr = {
-		.enable_reg = 0x28004,
-		.enable_mask = BIT(0),
-		.hw.init = &(struct clk_init_data){
-			.name = "gcc_video_ahb_clk",
-			.flags = CLK_IS_CRITICAL,
-			.ops = &clk_branch2_ops,
-		},
-	},
-};
-
 static struct clk_regmap *gcc_sm8350_clocks[] = {
-	[GCC_CAMERA_AHB_CLK] = &gcc_camera_ahb_clk.clkr,
-	[GCC_DISP_AHB_CLK] = &gcc_disp_ahb_clk.clkr,
-	[GCC_VIDEO_AHB_CLK] = &gcc_video_ahb_clk.clkr,
 	[GCC_AGGRE_NOC_PCIE_0_AXI_CLK] = &gcc_aggre_noc_pcie_0_axi_clk.clkr,
 	[GCC_AGGRE_NOC_PCIE_1_AXI_CLK] = &gcc_aggre_noc_pcie_1_axi_clk.clkr,
 	[GCC_AGGRE_NOC_PCIE_TBU_CLK] = &gcc_aggre_noc_pcie_tbu_clk.clkr,

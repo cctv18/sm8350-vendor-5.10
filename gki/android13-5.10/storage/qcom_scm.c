@@ -897,19 +897,6 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 }
 EXPORT_SYMBOL(qcom_scm_assign_mem);
 
-int qcom_scm_assign_mem_regions(struct qcom_scm_mem_map_info *mem_regions,
-				size_t mem_regions_sz, u32 *srcvms,
-				size_t src_sz,
-				struct qcom_scm_current_perm_info *newvms,
-				size_t newvms_sz)
-{
-	return __qcom_scm_assign_mem(__scm ? __scm->dev : NULL,
-				     virt_to_phys(mem_regions), mem_regions_sz,
-				     virt_to_phys(srcvms), src_sz,
-				     virt_to_phys(newvms), newvms_sz);
-}
-EXPORT_SYMBOL(qcom_scm_assign_mem_regions);
-
 /**
  * qcom_scm_ocmem_lock_available() - is OCMEM lock/unlock interface available
  */
@@ -1328,20 +1315,3 @@ subsys_initcall(qcom_scm_init);
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. SCM driver");
 MODULE_LICENSE("GPL v2");
-
-int qcom_scm_tsens_reinit(int *tsens_ret)
-{
-	unsigned int ret;
-	struct qcom_scm_desc desc = {
-		.svc = QCOM_SCM_SVC_TSENS,
-		.cmd = QCOM_SCM_TSENS_INIT_ID,
-	};
-	struct qcom_scm_res res;
-
-	ret = qcom_scm_call(__scm->dev, &desc, &res);
-	if (tsens_ret)
-		*tsens_ret = res.result[0];
-
-	return ret;
-}
-EXPORT_SYMBOL(qcom_scm_tsens_reinit);

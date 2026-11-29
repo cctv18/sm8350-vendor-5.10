@@ -25,11 +25,3 @@ The driver expects upstream qcom,gcc-sm8350 clock specifiers. The original
 Lahaina device tree uses qcom,lahaina-gcc and incompatible clock numbering.
 Do not flash with an unchanged board device tree. This source does not qualify
 an independently updateable kernel or validate the board's boot path.
-
-The board port also provides the camera, display and video AHB critical
-clock gates at register offsets 0x26004, 0x27004 and 0x28004. Their selectors
-200-202 follow the upstream SM8350 binding. The gates remain critical;
-legacy consumers can resolve them without publishing dummy clock handles.
-Device-tree GCC references use the native namespace and explicit XO/sleep
-inputs. Four legacy PCIe/USB3 dummy PHY clocks are still unresolved and
-must not be treated as implemented suppliers.
