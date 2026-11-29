@@ -5,7 +5,6 @@
 
 #include <linux/bitfield.h>
 #include <linux/cpufreq.h>
-#include <linux/cpu_cooling.h>
 #include <linux/energy_model.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -102,8 +101,6 @@ static const u16 cpufreq_qcom_epss_std_offsets[REG_ARRAY_SIZE] = {
 
 static struct cpufreq_qcom *qcom_freq_domain_map[NR_CPUS];
 static struct cpufreq_counter qcom_cpufreq_counter[NR_CPUS];
-static struct thermal_cooling_device *cdev[NR_CPUS];
-
 static unsigned int qcom_cpufreq_hw_get(unsigned int cpu);
 
 static ssize_t dcvsh_freq_limit_show(struct device *dev,
@@ -368,171 +365,17 @@ static struct freq_attr *qcom_cpufreq_hw_attr[] = {
 	NULL
 };
 
-/*
- * Qualcomm's downstream binding reserves values below THERMAL_NO_LIMIT for
- * cooling states relative to the hardware maximum. Resolve them against the
- * registered device instead of hard-coding a firmware frequency-table size.
- */
-static int qcom_cpufreq_decode_limits(u32 min, u32 max, unsigned long max_state,
-                                     unsigned long *lower, unsigned long *upper)
-{
-    const unsigned long relative_max = THERMAL_NO_LIMIT - 1U;
-
-    if (min == THERMAL_NO_LIMIT)
-        *lower = 0;
-    else if (max_state <= relative_max && min >= relative_max - max_state)
-        *lower = max_state - (relative_max - min);
-    else
-        *lower = min;
-
-    if (max == THERMAL_NO_LIMIT)
-        *upper = max_state;
-    else if (max_state <= relative_max && max >= relative_max - max_state)
-        *upper = max_state - (relative_max - max);
-    else
-        *upper = max;
-
-    return *lower > *upper || *upper > max_state ? -EINVAL : 0;
-}
-
-static int qcom_cpufreq_bind_legacy_map(struct thermal_cooling_device *cdev,
-                                       struct device_node *zone,
-                                       struct device_node *map,
-                                       unsigned long max_state)
-{
-    struct device_node *trips, *trip, *child;
-    struct thermal_zone_device *tz;
-    struct of_phandle_args spec;
-    unsigned long lower, upper;
-    unsigned int weight = THERMAL_WEIGHT_DEFAULT;
-    int index = 0, trip_index = -1, i, ret;
-
-    trip = of_parse_phandle(map, "trip", 0);
-    if (!trip)
-        return -EINVAL;
-
-    trips = of_get_child_by_name(zone, "trips");
-    for_each_child_of_node(trips, child) {
-        if (child == trip) {
-            trip_index = index;
-            of_node_put(child);
-            break;
-        }
-        index++;
-    }
-    of_node_put(trips);
-    of_node_put(trip);
-    if (trip_index < 0)
-        return -EINVAL;
-
-    tz = thermal_zone_get_zone_by_name(zone->name);
-    if (IS_ERR(tz))
-        return PTR_ERR(tz);
-
-    of_property_read_u32(map, "contribution", &weight);
-    for (i = 0; ; i++) {
-        ret = of_parse_phandle_with_args(map, "cooling-device",
-                                         "#cooling-cells", i, &spec);
-        if (ret == -ENOENT)
-            return 0;
-        if (ret)
-            return ret;
-        if (spec.np != cdev->np) {
-            of_node_put(spec.np);
-            continue;
-        }
-        of_node_put(spec.np);
-        if (spec.args_count != 2)
-            return -EINVAL;
-
-        ret = qcom_cpufreq_decode_limits(spec.args[0], spec.args[1],
-                                         max_state, &lower, &upper);
-        if (ret)
-            return ret;
-        ret = thermal_zone_bind_cooling_device(tz, trip_index, cdev,
-                                                upper, lower, weight);
-        /* Native binding may already have accepted a non-relative entry. */
-        if (ret && ret != -EEXIST)
-            return ret;
-        if (!ret)
-            pr_info("qcom-cpufreq-hw: bound %s trip %d cooling %lu..%lu/%lu\n",
-                     zone->name, trip_index, lower, upper, max_state);
-    }
-}
-
-static int qcom_cpufreq_bind_legacy_limits(struct thermal_cooling_device *cdev)
-{
-    struct device_node *zones, *zone, *maps, *map;
-    unsigned long max_state;
-    int ret;
-
-    ret = cdev->ops->get_max_state(cdev, &max_state);
-    if (ret)
-        return ret;
-
-    zones = of_find_node_by_name(NULL, "thermal-zones");
-    if (!zones)
-        return -ENODEV;
-    for_each_available_child_of_node(zones, zone) {
-        maps = of_get_child_by_name(zone, "cooling-maps");
-        for_each_child_of_node(maps, map) {
-            ret = qcom_cpufreq_bind_legacy_map(cdev, zone, map, max_state);
-            if (ret) {
-                of_node_put(map);
-                of_node_put(maps);
-                of_node_put(zone);
-                of_node_put(zones);
-                return ret;
-            }
-        }
-        of_node_put(maps);
-    }
-    of_node_put(zones);
-    return 0;
-}
-
 static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 {
-	struct device_node *np;
 	unsigned int cpu = policy->cpu;
 	struct cpufreq_qcom *c = qcom_freq_domain_map[cpu];
 
 	mutex_lock(&c->dcvsh_lock);
-
 	c->exited = false;
 	if (!c->is_irq_enabled)
 		mod_delayed_work(system_highpri_wq, &c->freq_poll_work,
 				 msecs_to_jiffies(LIMITS_POLLING_DELAY_MS));
-
 	mutex_unlock(&c->dcvsh_lock);
-
-	if (cdev[cpu])
-		return;
-
-	np = of_cpu_device_node_get(cpu);
-	if (WARN_ON(!np))
-		return;
-
-	/*
-	 * For now, just loading the cooling device;
-	 * thermal DT code takes care of matching them.
-	 */
-	if (of_find_property(np, "#cooling-cells", NULL)) {
-		cdev[cpu] = of_cpufreq_cooling_register(policy);
-		if (IS_ERR(cdev[cpu])) {
-			pr_err("running cpufreq for CPU%d without cooling dev: %ld\n",
-			       cpu, PTR_ERR(cdev[cpu]));
-			cdev[cpu] = NULL;
-		} else {
-			int ret = qcom_cpufreq_bind_legacy_limits(cdev[cpu]);
-
-			if (ret)
-				pr_err("CPU%d legacy cooling-map binding failed: %d\n",
-				       cpu, ret);
-		}
-	}
-
-	of_node_put(np);
 }
 
 static int qcom_cpufreq_exit(struct cpufreq_policy *policy)
@@ -543,13 +386,6 @@ static int qcom_cpufreq_exit(struct cpufreq_policy *policy)
 	mutex_lock(&c->dcvsh_lock);
 	c->exited = true;
 	mutex_unlock(&c->dcvsh_lock);
-
-	if (!cdev[cpu])
-		return 0;
-
-	cpufreq_cooling_unregister(cdev[cpu]);
-
-	cdev[cpu] = NULL;
 
 	return 0;
 }
