@@ -1351,6 +1351,51 @@ int qcom_scm_tsens_reinit(int *tsens_ret)
 	return ret;
 }
 EXPORT_SYMBOL(qcom_scm_tsens_reinit);
+int qcom_scm_enable_shm_bridge(void)
+{
+	return __qcom_scm_enable_shm_bridge(__scm ? __scm->dev : NULL);
+}
+EXPORT_SYMBOL(qcom_scm_enable_shm_bridge);
+
+int qcom_scm_delete_shm_bridge(u64 handle)
+{
+	return __qcom_scm_delete_shm_bridge(__scm ? __scm->dev : NULL, handle);
+}
+EXPORT_SYMBOL(qcom_scm_delete_shm_bridge);
+
+int qcom_scm_create_shm_bridge(u64 pfn_and_ns_perm_flags,
+			       u64 ipfn_and_s_perm_flags, u64 size_and_flags,
+			       u64 ns_vmids, u64 *handle)
+{
+	return __qcom_scm_create_shm_bridge(__scm ? __scm->dev : NULL,
+			pfn_and_ns_perm_flags, ipfn_and_s_perm_flags,
+			size_and_flags, ns_vmids, handle);
+}
+EXPORT_SYMBOL(qcom_scm_create_shm_bridge);
+
+int scm_mem_protection_init_do(void)
+{
+	struct qcom_scm_desc desc = {
+		.svc = SCM_SVC_RTIC,
+		.cmd = TZ_RTIC_ENABLE_MEM_PROTECTION,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+	struct qcom_scm_res res;
+	int ret;
+
+	if (!__scm) {
+		pr_err("SCM dev is not initialized\n");
+		return -ENODEV;
+	}
+
+	ret = qcom_scm_call(__scm->dev, &desc, &res);
+	if (ret == -EOPNOTSUPP)
+		return ret;
+
+	return ret ? : res.result[0];
+}
+EXPORT_SYMBOL(scm_mem_protection_init_do);
+
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. SCM driver");
 MODULE_LICENSE("GPL v2");
