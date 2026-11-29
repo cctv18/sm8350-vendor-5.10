@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2018, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018, 2021 The Linux Foundation. All rights reserved.
  */
 
 #include <linux/platform_device.h>
@@ -180,7 +180,7 @@ int snd_event_client_register(struct device *dev,
 {
 	struct snd_event_client *c;
 
-	if (!dev || !snd_ev_ops) {
+	if (!dev) {
 		pr_err("%s: dev is NULL\n", __func__);
 		return -EINVAL;
 	}
@@ -197,11 +197,6 @@ int snd_event_client_register(struct device *dev,
 		__func__, snd_ev_ops);
 
 	mutex_lock(&snd_event_mutex);
-	if (find_snd_event_client(dev)) {
-		mutex_unlock(&snd_event_mutex);
-		kfree(c);
-		return -EALREADY;
-	}
 	list_add_tail(&c->node, &snd_event_client_list);
 
 	if (master && !master->clients_found) {
@@ -253,27 +248,22 @@ int snd_event_client_deregister(struct device *dev)
 
 	c->state = false;
 
-	if (master) {
-		bool attached = false;
+	if (master && master->clients_found) {
+		struct snd_event_client *d;
+		bool dev_found = false;
 
-		/* Partial discovery also retains client pointers. */
-		for (i = 0; i < master->clients->num_clients; i++)
-			if (master->clients->cl_arr[i].clnt == c)
-				attached = true;
-		if (attached && master->clients_found)
-			ret = check_and_update_fwk_state();
 		for (i = 0; i < master->clients->num_clients; i++) {
-			struct snd_event_client_array *a = &master->clients->cl_arr[i];
-
-			if (a->clnt != c)
-				continue;
-			a->clnt = NULL;
-			a->dev = NULL;
+			d = master->clients->cl_arr[i].clnt;
+			if (c->dev == d->dev) {
+				dev_found = true;
+				break;
+			}
 		}
-		if (attached)
+		if (dev_found) {
+			ret = check_and_update_fwk_state();
 			master->clients_found = false;
+		}
 	}
-	c->attached = false;
 
 	list_del(&c->node);
 	kfree(c);
@@ -362,7 +352,7 @@ int snd_event_master_register(struct device *dev,
 	struct snd_master *new_master;
 	int ret = 0;
 
-	if (!dev || !ops) {
+	if (!dev) {
 		pr_err("%s: dev is NULL\n", __func__);
 		return -EINVAL;
 	}
@@ -376,8 +366,7 @@ int snd_event_master_register(struct device *dev,
 	}
 	mutex_unlock(&snd_event_mutex);
 
-	if (!clients || IS_ERR(clients) || !clients->num_clients ||
-	    !clients->cl_arr) {
+	if (!clients || IS_ERR(clients)) {
 		dev_err(dev, "%s: Invalid clients ptr\n", __func__);
 		return -EINVAL;
 	}
@@ -394,12 +383,6 @@ int snd_event_master_register(struct device *dev,
 	dev_dbg(dev, "adding master to SND event FW (ops %pK)\n", ops);
 
 	mutex_lock(&snd_event_mutex);
-	/* Another registrant may have published while allocation slept. */
-	if (master) {
-		kfree(new_master);
-		ret = -EALREADY;
-		goto exit;
-	}
 
 	master = new_master;
 
@@ -451,17 +434,6 @@ int snd_event_master_deregister(struct device *dev)
 	if (master && master->clients_found)
 		ret = check_and_update_fwk_state();
 
-	/* Detach clients even when only part of the list was discovered. */
-	{
-		size_t i;
-
-		for (i = 0; i < master->clients->num_clients; i++) {
-			struct snd_event_client *c = master->clients->cl_arr[i].clnt;
-
-			if (c)
-				c->attached = false;
-		}
-	}
 	kfree(master->clients->cl_arr);
 	kfree(master->clients);
 	kfree(master);
@@ -517,6 +489,18 @@ exit:
 	return ret;
 }
 EXPORT_SYMBOL(snd_event_notify);
+
+static int __init snd_event_init(void)
+{
+	//place_marker("M - Driver Sound Event Init");
+	return 0;
+}
+module_init(snd_event_init);
+
+static void __exit snd_event_exit(void)
+{
+}
+module_exit(snd_event_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("SND event module");

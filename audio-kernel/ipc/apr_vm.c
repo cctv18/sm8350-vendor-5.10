@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
 * Copyright (c) 2010-2014, 2016-2021 The Linux Foundation. All rights reserved.
+* Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
 */
 
 #include <linux/kernel.h>
@@ -22,7 +23,6 @@
 #include <linux/slab.h>
 #include <linux/ipc_logging.h>
 #include <linux/of_platform.h>
-#include <soc/qcom/subsystem_restart.h>
 #include <soc/snd_event.h>
 #include <dsp/apr_audio-v2.h>
 #include <dsp/audio_notifier.h>
@@ -381,29 +381,6 @@ static void apr_adsp_up(void)
 	snd_event_notify(apr_priv->dev, SND_EVENT_UP);
 }
 
-int apr_load_adsp_image(void)
-{
-	int rc = 0;
-
-	mutex_lock(&q6.lock);
-	if (apr_get_q6_state() == APR_SUBSYS_UP) {
-		q6.pil = subsystem_get("adsp");
-		if (IS_ERR(q6.pil)) {
-			rc = PTR_ERR(q6.pil);
-			pr_err("APR: Unable to load q6 image, error:%d\n", rc);
-		} else {
-			apr_set_q6_state(APR_SUBSYS_LOADED);
-			pr_debug("APR: Image is loaded, stated\n");
-		}
-	} else if (apr_get_q6_state() == APR_SUBSYS_LOADED) {
-		pr_debug("APR: q6 image already loaded\n");
-	} else {
-		pr_debug("APR: cannot load state %d\n", apr_get_q6_state());
-	}
-	mutex_unlock(&q6.lock);
-	return rc;
-}
-
 struct apr_client *apr_get_client(int dest_id, int client_id)
 {
 	return &client[dest_id][client_id];
@@ -585,7 +562,7 @@ static int apr_vm_cb_thread(void *data)
 	unsigned long delay = jiffies + (HZ / 2);
 	int status = 0;
 	int ret = 0;
-	struct sched_param param = {.sched_priority = 1};
+	struct sched_param param = {.sched_priority = 3};
 
 	sched_setscheduler(current, SCHED_FIFO, &param);
 
@@ -805,8 +782,8 @@ static void apr_vm_set_subsys_state(void)
 	spin_lock(&apr_priv->apr_lock);
 	if (apr_priv->is_initial_boot)
 		schedule_work(&apr_priv->add_chld_dev_work);
+	apr_priv->is_initial_boot = false;
 	spin_unlock(&apr_priv->apr_lock);
-	snd_event_notify(apr_priv->dev, SND_EVENT_UP);
 }
 
 /**
@@ -1452,6 +1429,8 @@ static int apr_probe(struct platform_device *pdev)
 		pr_err("%s: Registration with SND event fwk failed ret = %d\n",
 			__func__, ret);
 		ret = 0;
+	} else {
+		snd_event_notify(apr_priv->dev, SND_EVENT_UP);
 	}
 
 	return apr_debug_init();
