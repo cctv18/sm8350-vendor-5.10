@@ -67,7 +67,6 @@ static void qcom_pmic_typec_enable_vbus_regulator(struct qcom_pmic_typec
 
 static void qcom_pmic_typec_check_connection(struct qcom_pmic_typec *qcom_usb)
 {
-	enum typec_orientation orientation;
 	enum usb_role role;
 	unsigned int stat;
 	bool enable_vbus;
@@ -76,11 +75,6 @@ static void qcom_pmic_typec_check_connection(struct qcom_pmic_typec *qcom_usb)
 		    &stat);
 
 	if (stat & CC_ATTACHED) {
-		orientation = (stat & CC_ORIENTATION) ?
-				TYPEC_ORIENTATION_REVERSE :
-				TYPEC_ORIENTATION_NORMAL;
-		typec_set_orientation(qcom_usb->port, orientation);
-
 		role = (stat & SNK_SRC_MODE) ? USB_ROLE_HOST : USB_ROLE_DEVICE;
 		if (role == USB_ROLE_HOST)
 			enable_vbus = true;
@@ -195,7 +189,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 	}
 	fwnode_handle_put(fwnode);
 
-	qcom_usb->role_sw = fwnode_usb_role_switch_get(dev_fwnode(qcom_usb->dev));
+	qcom_usb->role_sw = usb_role_switch_get(qcom_usb->dev);
 	if (IS_ERR(qcom_usb->role_sw)) {
 		if (PTR_ERR(qcom_usb->role_sw) != -EPROBE_DEFER)
 			dev_err(dev, "failed to get role switch\n");
