@@ -1367,6 +1367,7 @@ static int msm_ps_hold_restart(struct notifier_block *nb, unsigned long action,
 	return NOTIFY_DONE;
 }
 
+static struct msm_pinctrl *msm_pinctrl_data;
 static struct msm_pinctrl *poweroff_pctrl;
 
 static void msm_ps_hold_poweroff(void)
@@ -1474,6 +1475,7 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 		return ret;
 
 	platform_set_drvdata(pdev, pctrl);
+	msm_pinctrl_data = pctrl;
 
 	dev_dbg(&pdev->dev, "Probed Qualcomm pinctrl driver\n");
 
@@ -1485,6 +1487,9 @@ int msm_pinctrl_remove(struct platform_device *pdev)
 {
 	struct msm_pinctrl *pctrl = platform_get_drvdata(pdev);
 
+	if (msm_pinctrl_data == pctrl)
+		msm_pinctrl_data = NULL;
+
 	gpiochip_remove(&pctrl->chip);
 
 	unregister_restart_handler(&pctrl->restart_nb);
@@ -1492,6 +1497,27 @@ int msm_pinctrl_remove(struct platform_device *pdev)
 	return 0;
 }
 EXPORT_SYMBOL(msm_pinctrl_remove);
+
+bool msm_gpio_get_pin_address(unsigned int gpio_num, struct resource *res)
+{
+	struct msm_pinctrl *pctrl = msm_pinctrl_data;
+	const struct msm_pingroup *g;
+	unsigned int gpio;
+
+	if (!pctrl || !res)
+		return false;
+
+	gpio = gpio_num - pctrl->chip.base;
+	if (!gpiochip_line_is_valid(&pctrl->chip, gpio))
+		return false;
+
+	g = &pctrl->soc->groups[gpio];
+	res->start = pctrl->phys_base[g->tile] + g->ctl_reg;
+	res->end = res->start + SZ_4K - 1;
+
+	return true;
+}
+EXPORT_SYMBOL(msm_gpio_get_pin_address);
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. pinctrl-msm driver");
 MODULE_LICENSE("GPL v2");
