@@ -2,3 +2,6 @@
 obj-m := power/ clk/ epss-l3/ geni/ ice-hwkm/ phy/ pinctrl/qcom/ rpmh/ storage/ usb/ pmic/ cpufreq/ tsens/ smem/ ipc/ glink/ qmp/ pil/
 obj-m += memshare/
 obj-m += services/
+obj-m += securemsm/
+obj-m += cx-ipeak/
+obj-m += leds-qti-flash/
