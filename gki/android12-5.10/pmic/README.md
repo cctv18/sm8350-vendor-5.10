@@ -86,3 +86,23 @@ the wireless-charger thermistor differs from the original Android baseline
 and remains under investigation; charger/ADC-TM consumers are not yet fully
 ported. Do not treat module insertion, CRC matching or a diagnostic ramdisk
 boot as complete Android or whole-device qualification.
+
+## ADC thermal monitor and PMIC revision provider
+
+The adc-tm directory imports drivers/thermal/qcom/adc-tm.c, adc-tm-common.c,
+adc-tm5.c, adc-tm7.c and adc-tm.h, include/linux/adc-tm-clients.h,
+include/linux/qpnp/qpnp-revid.h and drivers/platform/msm/qpnp-revid.c from
+the same Qualcomm msm-5.10 commit f0d3a745fcd8d11ba17e0747b72ed337c174def4.
+Only the two downstream header includes are redirected to sibling files.
+The four ADC-TM objects form one qcom-adc-tm module. Module-local
+CONFIG_QTI_ADC_TM_MODULE and CONFIG_QPNP_REVID_MODULE selectors expose
+provider declarations; these are not changes to common-kernel configuration.
+
+Load qpnp-revid and qcom-adc-tm after the arbiter, MFD, GPIO and ADC providers.
+The actual qcom,adc-tm7 board child has bound to qcom,adc-tm on hardware,
+and ADC-backed thermal-zone reads have returned temperature values. The
+wireless-charger thermistor remains about 51 C both before and after loading
+ADC-TM while the original Android baseline is about 24 C. Loading ADC-TM is
+therefore not a demonstrated fix for that discrepancy. Thermal interrupt,
+threshold notification, suspend and shutdown behavior still require separate
+qualification; keep the original protection policy enabled throughout.

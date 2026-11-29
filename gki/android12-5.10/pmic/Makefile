@@ -17,3 +17,5 @@ obj-m += pinctrl-spmi-gpio.o
 # ADC5/7 uses the same pinned VADC helpers as its channel metadata.
 obj-m += qcom-spmi-adc5.o qcom-spmi-temp-alarm.o qcom-spmi-sdam.o
 qcom-spmi-adc5-y := spmi-adc5.o qcom-vadc-common.o
+
+obj-m += adc-tm/
