@@ -65,4 +65,26 @@ static inline int of_fdt_get_ddrtype(void)
 	return ddr_type;
 }
 
+
+/* Removed from the kernel in 5.5; vendor code still uses them. */
+#ifndef _COMPAT_STRUCT_TIMEVAL_DEFINED
+#define _COMPAT_STRUCT_TIMEVAL_DEFINED
+struct timeval {
+	long tv_sec;
+	long tv_usec;
+};
+#endif
+
+#ifndef _COMPAT_STRUCT_TIMESPEC_DEFINED
+#define _COMPAT_STRUCT_TIMESPEC_DEFINED
+struct timespec {
+	long tv_sec;
+	long tv_nsec;
+};
+#endif
+
+#ifndef VFL_TYPE_GRABBER
+#define VFL_TYPE_GRABBER VFL_TYPE_VIDEO
+#endif
+
 #endif
