@@ -114,7 +114,11 @@ void qcom_iommu_put_resv_regions(struct device *dev, struct list_head *list);
 phys_addr_t qcom_iommu_iova_to_phys_hard(struct iommu_domain *domain,
 				    struct qcom_iommu_atos_txn *txn);
 
-int qcom_iommu_sid_switch(struct device *dev, enum sid_switch_direction dir);
+static inline int qcom_iommu_sid_switch(struct device *dev,
+					enum sid_switch_direction dir)
+{
+	return -EOPNOTSUPP;
+}
 
 extern int qcom_iommu_get_fault_ids(struct iommu_domain *domain,
 				struct qcom_iommu_fault_ids *f_ids);
