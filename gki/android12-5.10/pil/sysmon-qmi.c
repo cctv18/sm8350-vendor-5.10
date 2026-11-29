@@ -449,6 +449,8 @@ int sysmon_send_shutdown(struct subsys_desc *dest_desc)
 	if (ret < 0) {
 		pr_err("SYSMON QMI txn wait failed to dest %s, ret - %d\n",
 			dest_ss, ret);
+		if (ret != -ETIMEDOUT)
+			goto out;
 	}
 
 	/* Check the response */
@@ -457,6 +459,16 @@ int sysmon_send_shutdown(struct subsys_desc *dest_desc)
 		pr_err("SYSMON QMI request failed 0x%x\n",
 					QMI_RESP_BIT_SHIFT(resp.resp.error));
 		ret = -EREMOTEIO;
+		goto out;
+	}
+
+	/*
+	 * Without a wired shutdown IRQ, a valid SSCTL response is sufficient.
+	 * Keep response timeouts and transport errors observable.
+	 */
+	if (!dest_desc->shutdown_ack_irq) {
+		if (ret >= 0)
+			ret = 0;
 		goto out;
 	}
 

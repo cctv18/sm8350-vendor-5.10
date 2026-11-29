@@ -55,3 +55,19 @@ and timed out. This import preserves that failure for a separate fix.
 These observations do not qualify all remote processors, Android services,
 restart, suspend, hibernation or the complete device. Keep isolated logging
 and firmware-boot observer modules outside the maintained source set.
+
+## Optional shutdown acknowledgement
+
+The original ADSP device tree has no qcom,shutdown-ack interrupt. Its SSCTL
+firmware returns a successful QMI response without the optional indication.
+Like native ACK qcom_sysmon.c, only wait for a separate completion when a
+shutdown IRQ is actually wired. Record the parsed IRQ in the subsystem
+descriptor. A response transport error, timeout or remote failure remains
+an error; absence of an IRQ never converts those failures to success.
+
+The extracted sysmon_send_shutdown regression checks a valid response,
+transport failure, response timeout, remote error, an IRQ acknowledgement,
+a missing IRQ acknowledgement and the existing timeout/IRQ fallback.
+Two physical ADSP boot/GLINK/SSCTL/shutdown cycles completed, including a
+second firmware load after the first shutdown. No complete Android or
+other remote-processor functionality is implied by those two cycles.

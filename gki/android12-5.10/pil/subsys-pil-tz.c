@@ -1211,6 +1211,7 @@ static int subsys_parse_irqs(struct platform_device *pdev)
 	ret = __get_irq(pdev, "qcom,shutdown-ack", &d->shutdown_ack_irq);
 	if (ret && ret != -ENOENT)
 		return ret;
+	d->subsys_desc.shutdown_ack_irq = d->shutdown_ack_irq;
 
 	ret = __get_irq(pdev, "qcom,wdog", &d->wdog_bite_irq);
 	if (ret && ret != -ENOENT)
