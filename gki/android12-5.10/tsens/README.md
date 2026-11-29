@@ -42,7 +42,7 @@ notification work and callback data. Reload/unbind needs separate testing.
 
 ## Device-tree integration
 
-Append device-tree/lahaina-tsens-gki.dtsi after the matching board base tree
+Append ../device-tree/lahaina-tsens-gki.dtsi after the matching board base tree
 before dtc compilation. Its absolute node paths are DT paths, not host
 filesystem paths. It creates 49 endpoints for 29 physical sensors in the
 selected Lahaina tree. The original board overlay remains applicable.
@@ -70,3 +70,22 @@ Run the host regression on the function extracted from the real source:
 
 The test covers merge order, unbounded windows and negative temperatures.
 Module KMI gates and physical IRQ/cooling tests are additional checks.
+
+The apply-thermal-policy.sh helper reads the existing per-zone
+thermal-governor strings and applies them through policy sysfs. Run it after
+sensor/module registration and before the Android thermal service. It accepts
+optional sysfs-root and thermal-zone-DT-root arguments for fixture testing.
+Unknown policies or a readback mismatch fail rather than silently selecting
+a different governor. Fixture checks are not physical notification tests.
+
+The helper fails if sysfs, the DT policy directory or all matching zones are
+missing. It must run after the intended providers register; success is not a
+claim that absent sensors exist. Run check-policy-helper.py with the script
+and a disposable output directory for positive and negative fixture checks.
+
+An early native-kernel diagnostic read back 92 registered policies; applying
+the board DT changed 55 from step_wise to user_space. A bounded passive-only
+threshold experiment on cpu-0-0-usr received the native NAME, TEMP, TRIP and
+EVENT uevent fields and restored the original 125000 millidegree threshold.
+No critical trip changed and no Android thermal daemon ran in that probe.
+The initramfs shell needs a valid /dev/null before static Bionic startup.
