@@ -43,27 +43,7 @@
 #endif
 
 
-/*
- * The Qualcomm vendor kernel exposes the DDR type through a helper that
- * reads the "ddr_device_type" property of the /memory node.
- */
-static inline int of_fdt_get_ddrtype(void)
-{
-	struct device_node *mem_node;
-	u32 ddr_type;
-	int ret;
-
-	mem_node = of_find_node_by_path("/memory");
-	if (!mem_node)
-		return -ENOENT;
-
-	ret = of_property_read_u32(mem_node, "ddr_device_type", &ddr_type);
-	of_node_put(mem_node);
-	if (ret < 0)
-		return -ENOENT;
-
-	return ddr_type;
-}
+#include <soc/qcom/of_common.h>
 
 
 /* Removed from the kernel in 5.5; vendor code still uses them. */
@@ -86,5 +66,24 @@ struct timespec {
 #ifndef VFL_TYPE_GRABBER
 #define VFL_TYPE_GRABBER VFL_TYPE_VIDEO
 #endif
+
+/* Present in the Qualcomm 5.4 kernel, absent from the GKI 5.10 SCM API. */
+static inline int qcom_scm_mem_protect_sd_ctrl(u32 devid, phys_addr_t mem_addr,
+						u64 mem_size, u32 vmid)
+{
+	return -ENODEV;
+}
+
+/* Provided by the vendor RPMH module; not part of the GKI header. */
+extern int rpmh_mode_solver_set(const struct device *dev, bool enable);
+extern int rpmh_write_sleep_and_wake(const struct device *dev);
+
+/* Provided by the vendor SCM module. */
+extern int qcom_scm_enable_shm_bridge(void);
+extern int qcom_scm_delete_shm_bridge(u64 handle);
+extern int qcom_scm_create_shm_bridge(u64 pfn_and_ns_perm_flags,
+				      u64 ipfn_and_s_perm_flags,
+				      u64 size_and_flags, u64 ns_vmids,
+				      u64 *handle);
 
 #endif
