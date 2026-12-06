@@ -247,6 +247,10 @@ static int ufs_qcom_hwkm_init(struct ufs_qcom_host *host)
 	hba->ksm.dev = dev;
 	WRITE_ONCE(host->hwkm_enable_err, -EAGAIN);
 	hba->quirks |= UFSHCD_QUIRK_CUSTOM_KEYSLOT_MANAGER;
+	dev_info(dev, "MTPDBG hwkm ksm slots=%u modes=%#x features=%#x\n",
+		 hba->ksm.num_slots,
+		 hba->ksm.crypto_modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS],
+		 hba->ksm.features);
 	return 0;
 }
 
@@ -258,6 +262,15 @@ void ufs_qcom_ice_reset(struct ufs_qcom_host *host)
 	}
 }
 
+static bool ufs_qcom_ice_has_hwkm(struct platform_device *pdev)
+{
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,hwkm-supplier"))
+		return true;
+
+	return platform_get_resource_byname(pdev, IORESOURCE_MEM,
+					    "ufs_ice_hwkm") != NULL;
+}
+
 int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 {
 	struct ufs_hba *hba = host->hba;
@@ -266,7 +279,7 @@ int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	struct resource *res;
 	int err;
 
-	if (of_property_read_bool(dev->of_node, "qcom,hwkm-supplier"))
+	if (ufs_qcom_ice_has_hwkm(pdev))
 		return ufs_qcom_hwkm_init(host);
 
 	if (!(ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES) &
@@ -274,6 +287,9 @@ int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 		return 0;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice");
+	if (!res)
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+						   "ufs_ice");
 	if (!res) {
 		dev_warn(dev, "ICE registers not found\n");
 		goto disable;

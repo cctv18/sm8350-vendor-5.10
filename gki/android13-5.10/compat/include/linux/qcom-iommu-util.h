@@ -114,17 +114,24 @@ void qcom_iommu_put_resv_regions(struct device *dev, struct list_head *list);
 phys_addr_t qcom_iommu_iova_to_phys_hard(struct iommu_domain *domain,
 				    struct qcom_iommu_atos_txn *txn);
 
+#ifndef QCOM_IOMMU_UTIL_IMPLEMENTATION
 static inline int qcom_iommu_sid_switch(struct device *dev,
 					enum sid_switch_direction dir)
 {
 	return -EOPNOTSUPP;
 }
+#endif
 
 extern int qcom_iommu_get_fault_ids(struct iommu_domain *domain,
 				struct qcom_iommu_fault_ids *f_ids);
 extern int qcom_iommu_get_msi_size(struct device *dev, u32 *msi_size);
 
-int qcom_iommu_get_asid_nr(struct iommu_domain *domain);
+#ifndef QCOM_IOMMU_UTIL_IMPLEMENTATION
+static inline int qcom_iommu_get_asid_nr(struct iommu_domain *domain)
+{
+	return -EOPNOTSUPP;
+}
+#endif
 
 #ifdef CONFIG_IOMMU_IO_PGTABLE_LPAE
 int __init qcom_arm_lpae_do_selftests(void);

@@ -23,4 +23,25 @@ static inline int mem_buf_lend(struct dma_buf *dmabuf,
 	return -EOPNOTSUPP;
 }
 
+typedef int (*mem_buf_dma_buf_destructor)(void *dtor_data);
+
+static inline bool mem_buf_dma_buf_exclusive_owner(struct dma_buf *dmabuf)
+{
+	return false;
+}
+
+static inline int mem_buf_dma_buf_copy_vmperm(struct dma_buf *dmabuf,
+					      int **vmids, int **perms,
+					      int *nr_acl_entries)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int mem_buf_dma_buf_set_destructor(struct dma_buf *dmabuf,
+						 mem_buf_dma_buf_destructor dtor,
+						 void *dtor_data)
+{
+	return -EOPNOTSUPP;
+}
+
 #endif /* _COMPAT_LINUX_MEM_BUF_H */

@@ -284,6 +284,8 @@ static int ufs_qcom_host_reset(struct ufs_hba *hba)
 	if (ret)
 		dev_err(hba->dev, "%s: core_reset deassert failed, err = %d\n",
 				 __func__, ret);
+	dev_err(hba->dev, "MTPDBG host_reset ret=%d rst_status=%d\n",
+		ret, reset_control_status(host->core_reset));
 
 	usleep_range(1000, 1100);
 
@@ -321,6 +323,7 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 		goto out;
 	}
 
+	dev_err(hba->dev, "MTPDBG phy_init ok\n");
 	/* power on phy - start serdes and phy's power and clocks */
 	ret = phy_power_on(phy);
 	if (ret) {
@@ -329,7 +332,46 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 		goto out_disable_phy;
 	}
 
+	{
+		struct clk *rc = clk_get(&phy->dev, "ref_clk_src");
+		struct clk *ac = clk_get(&phy->dev, "ref_aux_clk");
+
+		if (!IS_ERR_OR_NULL(rc)) {
+			dev_err(hba->dev, "MTPDBG phy ref_clk_src rate=%lu\n",
+				clk_get_rate(rc));
+			clk_put(rc);
+		}
+		if (!IS_ERR_OR_NULL(ac)) {
+			dev_err(hba->dev, "MTPDBG phy ref_aux_clk rate=%lu\n",
+				clk_get_rate(ac));
+			clk_put(ac);
+		}
+	}
+
+	ret = phy_calibrate(phy);
+	if (ret) {
+		dev_err(hba->dev, "%s: phy calibrate failed, ret = %d\n",
+			__func__, ret);
+		goto out_disable_phy;
+	}
+
 	ufs_qcom_select_unipro_mode(host);
+	dev_err(hba->dev, "MTPDBG phy_calibrate ok hce=%d status=%08x ver=%08x\n",
+		ufshcd_readl(hba, REG_CONTROLLER_ENABLE) & 1,
+		ufshcd_readl(hba, REG_CONTROLLER_STATUS),
+		ufshcd_readl(hba, REG_UFS_VERSION));
+	{
+		void __iomem *gcc = ioremap(0x100000, 0x1f0000);
+
+		if (gcc) {
+			dev_err(hba->dev,
+				"MTPDBG gcc bcr=%08x ahb=%08x axi=%08x unipro=%08x ice=%08x gdsc=%08x\n",
+				readl(gcc + 0x77000), readl(gcc + 0x77018),
+				readl(gcc + 0x77010), readl(gcc + 0x7705c),
+				readl(gcc + 0x77064), readl(gcc + 0x77004));
+			iounmap(gcc);
+		}
+	}
 
 	return 0;
 
@@ -377,6 +419,14 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		 * is initialized.
 		 */
 		err = ufs_qcom_enable_lane_clks(host);
+		{
+			struct ufs_clk_info *clki;
+
+			list_for_each_entry(clki, &hba->clk_list_head, list)
+				dev_err(hba->dev, "MTPDBG clk %s rate=%lu en=%d\n",
+					clki->name, clk_get_rate(clki->clk),
+					clki->enabled);
+		}
 		if (host->hwkm_ice) {
 			/* The core reprograms keyslots before POST_CHANGE. */
 			if (!err)
@@ -1066,6 +1116,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	 * will still be gated off during runtime suspend.
 	 */
 	host->generic_phy = devm_phy_get(dev, "ufsphy");
+	pr_info("ufsdbg: phy_get=%ld\n", IS_ERR(host->generic_phy) ? PTR_ERR(host->generic_phy) : 0L);
 
 	if (host->generic_phy == ERR_PTR(-EPROBE_DEFER)) {
 		/*
@@ -1135,6 +1186,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		goto out_variant_clear;
 
 	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
+	pr_info("ufsdbg: init done\n");
 
 	if (hba->dev->id < MAX_UFS_QCOM_HOSTS)
 		ufs_qcom_hosts[hba->dev->id] = host;
@@ -1548,6 +1600,17 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.program_key		= ufs_qcom_ice_program_key,
 };
 
+static struct device_node *ufs_qcom_get_hwkm_node(struct device *dev)
+{
+	struct device_node *np;
+
+	np = of_parse_phandle(dev->of_node, "qcom,hwkm-supplier", 0);
+	if (np)
+		return np;
+
+	return of_find_compatible_node(NULL, NULL, "qcom,hwkm");
+}
+
 static int ufs_qcom_link_hwkm(struct device *dev)
 {
 	struct platform_device *supplier;
@@ -1555,13 +1618,12 @@ static int ufs_qcom_link_hwkm(struct device *dev)
 	struct device_link *link;
 	int ret = 0;
 
-	if (!dev->of_node ||
-	    !of_find_property(dev->of_node, "qcom,hwkm-supplier", NULL))
+	if (!dev->of_node)
 		return 0;
 
-	np = of_parse_phandle(dev->of_node, "qcom,hwkm-supplier", 0);
+	np = ufs_qcom_get_hwkm_node(dev);
 	if (!np)
-		return -EINVAL;
+		return 0;
 	if (!of_device_is_compatible(np, "qcom,hwkm")) {
 		of_node_put(np);
 		return -EINVAL;
@@ -1595,12 +1657,15 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	int err;
 	struct device *dev = &pdev->dev;
 
+	pr_info("ufsdbg: probe enter dev=%s of=%pOF\n", dev_name(dev), dev->of_node);
 	err = ufs_qcom_link_hwkm(dev);
+	pr_info("ufsdbg: link_hwkm=%d\n", err);
 	if (err)
 		return err;
 
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
+	pr_info("ufsdbg: pltfrm_init=%d\n", err);
 	if (err)
 		dev_err(dev, "ufshcd_pltfrm_init() failed %d\n", err);
 

@@ -66,9 +66,16 @@ extern int __qcom_scm_delete_shm_bridge(struct device *dev, u64 handle);
 extern int __qcom_scm_create_shm_bridge(struct device *dev,
 			u64 pfn_and_ns_perm_flags, u64 ipfn_and_s_perm_flags,
 			u64 size_and_flags, u64 ns_vmids, u64 *handle);
+enum qcom_scm_call_type {
+	QCOM_SCM_CALL_NORMAL,
+	QCOM_SCM_CALL_ATOMIC,
+	QCOM_SCM_CALL_NORETRY,
+};
+
 extern int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 			  enum qcom_scm_convention qcom_convention,
-			  struct qcom_scm_res *res, bool atomic);
+			  struct qcom_scm_res *res,
+			  enum qcom_scm_call_type call_type);
 #define scm_smc_call(dev, desc, res, atomic) \
 	__scm_smc_call((dev), (desc), qcom_scm_convention, (res), (atomic))
 

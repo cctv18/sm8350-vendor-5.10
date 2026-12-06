@@ -17,6 +17,8 @@
 #include <linux/reset-controller.h>
 #include <linux/arm-smccc.h>
 
+#include <soc/qcom/qseecom_scm.h>
+
 #include "qcom_scm.h"
 
 static bool download_mode = IS_ENABLED(CONFIG_QCOM_SCM_DOWNLOAD_MODE_DEFAULT);
@@ -147,7 +149,7 @@ static enum qcom_scm_convention __get_convention(void)
 	 * needed to dma_map_single to secure world
 	 */
 	probed_convention = SMC_CONVENTION_ARM_64;
-	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true);
+	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, QCOM_SCM_CALL_ATOMIC);
 	if (!ret && res.result[0] == 1)
 		goto found;
 
@@ -165,7 +167,7 @@ static enum qcom_scm_convention __get_convention(void)
 #endif
 
 	probed_convention = SMC_CONVENTION_ARM_32;
-	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, true);
+	ret = __scm_smc_call(NULL, &desc, probed_convention, &res, QCOM_SCM_CALL_ATOMIC);
 	if (!ret && res.result[0] == 1)
 		goto found;
 
@@ -200,7 +202,7 @@ static int qcom_scm_call(struct device *dev, const struct qcom_scm_desc *desc,
 	switch (__get_convention()) {
 	case SMC_CONVENTION_ARM_32:
 	case SMC_CONVENTION_ARM_64:
-		return scm_smc_call(dev, desc, res, false);
+		return scm_smc_call(dev, desc, res, QCOM_SCM_CALL_NORMAL);
 	case SMC_CONVENTION_LEGACY:
 		return scm_legacy_call(dev, desc, res);
 	default:
@@ -227,9 +229,25 @@ static int qcom_scm_call_atomic(struct device *dev,
 	switch (__get_convention()) {
 	case SMC_CONVENTION_ARM_32:
 	case SMC_CONVENTION_ARM_64:
-		return scm_smc_call(dev, desc, res, true);
+		return scm_smc_call(dev, desc, res, QCOM_SCM_CALL_ATOMIC);
 	case SMC_CONVENTION_LEGACY:
 		return scm_legacy_call_atomic(dev, desc, res);
+	default:
+		pr_err("Unknown current SCM calling convention.\n");
+		return -EINVAL;
+	}
+}
+
+static int qcom_scm_call_noretry(struct device *dev,
+				 const struct qcom_scm_desc *desc,
+				 struct qcom_scm_res *res)
+{
+	switch (__get_convention()) {
+	case SMC_CONVENTION_ARM_32:
+	case SMC_CONVENTION_ARM_64:
+		return scm_smc_call(dev, desc, res, QCOM_SCM_CALL_NORETRY);
+	case SMC_CONVENTION_LEGACY:
+		return scm_legacy_call(dev, desc, res);
 	default:
 		pr_err("Unknown current SCM calling convention.\n");
 		return -EINVAL;
@@ -1268,6 +1286,10 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+	if (ret)
+		return ret;
+
 	__scm = scm;
 	__scm->dev = &pdev->dev;
 
@@ -1372,6 +1394,44 @@ int qcom_scm_create_shm_bridge(u64 pfn_and_ns_perm_flags,
 			size_and_flags, ns_vmids, handle);
 }
 EXPORT_SYMBOL(qcom_scm_create_shm_bridge);
+
+int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc, bool retry)
+{
+	int ret;
+	struct device *dev = __scm ? __scm->dev : NULL;
+	struct qcom_scm_desc _desc = {
+		.svc = (cmd_id & 0xff00) >> 8,
+		.cmd = cmd_id & 0xff,
+		.owner = (cmd_id & 0x3f000000) >> 24,
+		.arginfo = desc->arginfo,
+	};
+	struct qcom_scm_res res = { 0 };
+
+	if (!desc)
+		return -EINVAL;
+
+	memcpy(_desc.args, desc->args, sizeof(_desc.args));
+
+	if (retry)
+		ret = qcom_scm_call(dev, &_desc, &res);
+	else
+		ret = qcom_scm_call_noretry(dev, &_desc, &res);
+
+	desc->ret[0] = res.result[0];
+	desc->ret[1] = res.result[1];
+	desc->ret[2] = res.result[2];
+
+	pr_err("QSEECOM_SCM_DBG: id=0x%08x svc=%u cmd=%u owner=%u arginfo=0x%08x a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx a6=%llx ret=%d r=%llx,%llx,%llx\n",
+	       cmd_id, _desc.svc, _desc.cmd, _desc.owner, _desc.arginfo,
+	       (unsigned long long)desc->args[0], (unsigned long long)desc->args[1],
+	       (unsigned long long)desc->args[2], (unsigned long long)desc->args[3],
+	       (unsigned long long)desc->args[4], (unsigned long long)desc->args[5],
+	       (unsigned long long)desc->args[6], ret,
+	       (unsigned long long)res.result[0], (unsigned long long)res.result[1],
+	       (unsigned long long)res.result[2]);
+	return ret;
+}
+EXPORT_SYMBOL(qcom_scm_qseecom_call);
 
 int scm_mem_protection_init_do(void)
 {
