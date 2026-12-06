@@ -48,6 +48,26 @@
 #define MSM_MI2S_MIN MSM_PRIM_MI2S_RX
 #define MSM_MI2S_MAX MSM_INT6_MI2S_TX
 
+/*
+ * Legacy MI2S identifiers.  Boards whose device tree predates the split
+ * RX/TX MI2S nodes expose a single combined-direction DAI per interface;
+ * these identifiers map that interface onto the RX-side enumeration so the
+ * existing AFE port switches keep working.
+ */
+#define MSM_PRIM_MI2S		0
+#define MSM_SEC_MI2S		2
+#define MSM_TERT_MI2S		4
+#define MSM_QUAT_MI2S		6
+#define MSM_QUIN_MI2S		8
+#define MSM_SENARY_MI2S		10
+#define MSM_INT0_MI2S		13
+#define MSM_INT1_MI2S		15
+#define MSM_INT2_MI2S		17
+#define MSM_INT3_MI2S		19
+#define MSM_INT4_MI2S		21
+#define MSM_INT5_MI2S		23
+#define MSM_INT6_MI2S		25
+
 #define MSM_DISPLAY_PORT	0
 #define MSM_DISPLAY_PORT1	1
 
@@ -73,7 +93,8 @@ struct msm_dai_auxpcm_pdata {
 };
 
 struct msm_mi2s_pdata {
-	u16 sd_lines;
+	u16 rx_sd_lines;
+	u16 tx_sd_lines;
 	u16 intf_id;
 };
 

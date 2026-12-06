@@ -20,6 +20,7 @@
 #include <linux/remoteproc.h>
 #include <linux/remoteproc/qcom_rproc.h>
 #include <soc/qcom/boot_stats.h>
+#include <soc/qcom/subsystem_restart.h>
 
 
 #define Q6_PIL_GET_DELAY_MS 100
@@ -42,6 +43,7 @@ struct adsp_loader_private {
 	struct kobject *boot_adsp_obj;
 	struct attribute_group *attr_group;
 	char *adsp_fw_name;
+	bool legacy_pil;
 };
 
 static struct kobj_attribute adsp_boot_attribute =
@@ -77,6 +79,19 @@ static void adsp_load_state_notify_cb(enum apr_subsys_state state,
 	}
 	dev_dbg(&pdev->dev, "%s: Received cb for ADSP restart\n", __func__);
 	if (state == APR_SUBSYS_UNKNOWN) {
+		if (priv->legacy_pil) {
+			if (!priv->pil_h)
+				return;
+			if (subsystem_restart_dev(priv->pil_h))
+				dev_err(&pdev->dev,
+					"%s: legacy ADSP restart failed\n",
+					__func__);
+			else
+				dev_dbg(&pdev->dev, "%s: ADSP restarted\n",
+					__func__);
+			return;
+		}
+
 		adsp_dev = (struct rproc *)priv->pil_h;
 		if (!adsp_dev)
 			return;
@@ -167,9 +182,33 @@ load_adsp:
 	{
 		prop = of_find_property(pdev->dev.of_node, "qcom,rproc-handle",
 				&size);
-		if(!prop) {
-			dev_err(&pdev->dev, "Missing remoteproc handle\n");
-			goto fail;
+		if (!prop) {
+			/*
+			 * Legacy Qualcomm kernels boot ADSP through the
+			 * subsystem-restart framework. The stock firmware DT
+			 * has no rproc phandle, so keep that path available
+			 * for boards which still use the older PIL binding.
+			 */
+			priv->pil_h = subsystem_get("adsp");
+			if (IS_ERR(priv->pil_h)) {
+				rc = PTR_ERR(priv->pil_h);
+				priv->pil_h = NULL;
+				dev_err(&pdev->dev,
+					"%s: legacy ADSP boot failed: %d\n",
+					__func__, rc);
+				goto fail;
+			}
+			priv->legacy_pil = true;
+			dev_dbg(&pdev->dev,
+				"%s: legacy ADSP boot completed\n", __func__);
+			adsp_state = apr_get_q6_state();
+			if (adsp_state == APR_SUBSYS_LOADED)
+				dev_dbg(&pdev->dev,
+					"%s: ADSP state = %x\n",
+					__func__, adsp_state);
+			apr_register_adsp_state_cb(padsp_restart_cb,
+						   adsp_private);
+			return;
 		}
 		rproc_handle = be32_to_cpup(prop->value);
 		priv->pil_h = rproc_get_by_phandle(rproc_handle);
@@ -212,6 +251,7 @@ static ssize_t adsp_ssr_store(struct kobject *kobj,
 	struct rproc *adsp_dev = NULL;
 	struct platform_device *pdev = adsp_private;
 	struct adsp_loader_private *priv = NULL;
+	int rc;
 
 	dev_dbg(&pdev->dev, "%s: going to call adsp ssr\n ", __func__);
 
@@ -231,8 +271,16 @@ static ssize_t adsp_ssr_store(struct kobject *kobj,
 
 	dev_err(&pdev->dev, "Requesting for ADSP restart\n");
 
-	rproc_shutdown(adsp_dev);
-	adsp_loader_do(adsp_private);
+	if (priv->legacy_pil) {
+		rc = subsystem_restart_dev((struct subsys_device *)adsp_dev);
+		if (rc) {
+			dev_err(&pdev->dev, "ADSP restart failed: %d\n", rc);
+			return rc;
+		}
+	} else {
+		rproc_shutdown(adsp_dev);
+		adsp_loader_do(adsp_private);
+	}
 
 	dev_dbg(&pdev->dev, "%s :: ADSP restarted\n", __func__);
 	return count;
@@ -267,6 +315,8 @@ static ssize_t adsp_boot_store(struct kobject *kobj,
 static void adsp_loader_unload(struct platform_device *pdev)
 {
 	struct adsp_loader_private *priv = NULL;
+	void *pil_h;
+	bool legacy_pil;
 
 	priv = platform_get_drvdata(pdev);
 
@@ -274,8 +324,13 @@ static void adsp_loader_unload(struct platform_device *pdev)
 		return;
 
 	if (priv->pil_h) {
-		rproc_shutdown(priv->pil_h);
+		pil_h = priv->pil_h;
+		legacy_pil = priv->legacy_pil;
 		priv->pil_h = NULL;
+		if (legacy_pil)
+			subsystem_put(pil_h);
+		else
+			rproc_shutdown(pil_h);
 	}
 }
 
@@ -337,6 +392,8 @@ error_return:
 static int adsp_loader_remove(struct platform_device *pdev)
 {
 	struct adsp_loader_private *priv = NULL;
+	void *pil_h;
+	bool legacy_pil;
 
 	priv = platform_get_drvdata(pdev);
 
@@ -344,8 +401,13 @@ static int adsp_loader_remove(struct platform_device *pdev)
 		return 0;
 
 	if (priv->pil_h) {
-		rproc_shutdown(priv->pil_h);
+		pil_h = priv->pil_h;
+		legacy_pil = priv->legacy_pil;
 		priv->pil_h = NULL;
+		if (legacy_pil)
+			subsystem_put(pil_h);
+		else
+			rproc_shutdown(pil_h);
 	}
 
 	if (priv->boot_adsp_obj) {

@@ -6656,7 +6656,7 @@ static struct snd_soc_dai_link msm_common_be_dai_links[] = {
 	},
 };
 
-static struct snd_soc_dai_link msm_wcn_be_dai_links[] = {
+static struct snd_soc_dai_link msm_wcn_be_dai_links[] __maybe_unused = {
 	{
 		.name = LPASS_BE_SLIMBUS_7_RX,
 		.stream_name = "Slimbus7 Playback",
@@ -6684,7 +6684,7 @@ static struct snd_soc_dai_link msm_wcn_be_dai_links[] = {
 	},
 };
 
-static struct snd_soc_dai_link msm_wcn_btfm_be_dai_links[] = {
+static struct snd_soc_dai_link msm_wcn_btfm_be_dai_links[] __maybe_unused = {
 	{
 		.name = LPASS_BE_SLIMBUS_7_RX,
 		.stream_name = "Slimbus7 Playback",
@@ -7582,7 +7582,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 	int rc = 0;
 	u32 mi2s_audio_intf = 0;
 	u32 val = 0;
-	u32 wcn_btfm_intf = 0;
+	u32 __maybe_unused wcn_btfm_intf = 0;
 	const struct of_device_id *match;
 	u32 wsa_max_devs = 0;
 
@@ -7696,6 +7696,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 		}
 #endif
 
+#if IS_ENABLED(CONFIG_SND_SOC_BTFM_SLIM)
 		rc = of_property_read_u32(dev->of_node, "qcom,wcn-bt", &val);
 		if (!rc && val) {
 			dev_dbg(dev, "%s(): WCN BT support present\n",
@@ -7705,6 +7706,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 			       sizeof(msm_wcn_be_dai_links));
 			total_links += ARRAY_SIZE(msm_wcn_be_dai_links);
 		}
+#endif
 
 		rc = of_property_read_u32(dev->of_node, "qcom,afe-rxtx-lb",
 				&val);
@@ -7716,6 +7718,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 				ARRAY_SIZE(msm_afe_rxtx_lb_be_dai_link);
 		}
 
+#if IS_ENABLED(CONFIG_SND_SOC_BTFM_SLIM)
 		rc = of_property_read_u32(dev->of_node, "qcom,wcn-btfm",
 					  &wcn_btfm_intf);
 		if (rc) {
@@ -7730,6 +7733,7 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 					ARRAY_SIZE(msm_wcn_btfm_be_dai_links);
 			}
 		}
+#endif
 		dailink = msm_lahaina_dai_links;
 	} else if(!strcmp(match->data, "stub_codec")) {
 		card = &snd_soc_card_stub_msm;
@@ -8207,6 +8211,36 @@ static void parse_cps_configuration(struct platform_device *pdev,
 	}
 }
 
+
+static void msm_mi2s_check_dai_link_capability(struct snd_soc_card *card)
+{
+	struct snd_soc_dai_link *link;
+	struct device_node *cpu_np;
+	u32 val;
+	int i;
+
+	for (i = 0; i < card->num_links; i++) {
+		link = &card->dai_link[i];
+		if (!link->num_cpus || !link->cpus)
+			continue;
+		cpu_np = link->cpus[0].of_node;
+		if (!cpu_np || !of_device_is_compatible(cpu_np, "qcom,msm-dai-q6-mi2s"))
+			continue;
+		if (link->dpcm_capture) {
+			val = 0;
+			of_property_read_u32(cpu_np, "qcom,msm-mi2s-tx-lines", &val);
+			if (!val)
+				link->dpcm_capture = 0;
+		}
+		if (link->dpcm_playback) {
+			val = 0;
+			of_property_read_u32(cpu_np, "qcom,msm-mi2s-rx-lines", &val);
+			if (!val)
+				link->dpcm_playback = 0;
+		}
+	}
+}
+
 static int msm_asoc_machine_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = NULL;
@@ -8220,6 +8254,8 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "%s: No platform supplied from device tree\n", __func__);
 		return -EINVAL;
 	}
+
+	dev_info(&pdev->dev, "%s: enter\n", __func__);
 
 	pdata = devm_kzalloc(&pdev->dev,
 			sizeof(struct msm_asoc_mach_data), GFP_KERNEL);
@@ -8241,6 +8277,9 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	dev_info(&pdev->dev, "%s: card=%s links=%d\n", __func__,
+		 card->name ? card->name : "-", card->num_links);
+
 	card->dev = &pdev->dev;
 	platform_set_drvdata(pdev, card);
 	snd_soc_card_set_drvdata(card, pdata);
@@ -8260,6 +8299,10 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	}
 
 	ret = msm_populate_dai_link_component_of_node(card);
+	if (!ret)
+		msm_mi2s_check_dai_link_capability(card);
+	dev_info(&pdev->dev, "%s: populate components ret=%d\n",
+		 __func__, ret);
 	if (ret) {
 		ret = -EPROBE_DEFER;
 		goto err;
@@ -8275,13 +8318,21 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
                 pdata->wsa_max_devs = 0;
         }
 
+	/* Some board variants omit optional codec widgets (haptics/AUXPCM); keep card registration tolerant like the 5.4 vendor kernel. */
+	card->disable_route_checks = true;
+	/* 5.10 ASoC core guards component routes but not card->of_dapm_routes. */
+	card->num_of_dapm_routes = 0;
+	card->of_dapm_routes = NULL;
+	dev_info(&pdev->dev, "%s: disable_route_checks=%d of_routes=%d\n",
+		 __func__, card->disable_route_checks, card->num_of_dapm_routes);
+
 	ret = devm_snd_soc_register_card(&pdev->dev, card);
 	if (ret == -EPROBE_DEFER) {
 		if (codec_reg_done)
 			ret = -EINVAL;
 		goto err;
 	} else if (ret) {
-		dev_err(&pdev->dev, "%s: snd_soc_register_card failed (%d)\n",
+		dev_err(&pdev->dev, "%s: devm_snd_soc_register_card failed (%d)\n",
 			__func__, ret);
 		goto err;
 	}

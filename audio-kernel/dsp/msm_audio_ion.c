@@ -348,6 +348,45 @@ static u32 msm_audio_ion_get_smmu_sid_mode32(void)
 		return 0;
 }
 
+static struct dma_heap *msm_audio_ion_find_heap(bool smmu_enabled,
+						const char **heap_name)
+{
+	static const char * const smmu_heaps[] = {
+		"qcom,system-uncached",
+		"system-uncached",
+		"qcom,system",
+		"system",
+		"qcom,audio",
+	};
+	static const char * const audio_heaps[] = {
+		"qcom,audio",
+		"qcom,system",
+		"system-uncached",
+		"system",
+	};
+	const char * const *names;
+	struct dma_heap *heap;
+	int i, count;
+
+	if (smmu_enabled) {
+		names = smmu_heaps;
+		count = ARRAY_SIZE(smmu_heaps);
+	} else {
+		names = audio_heaps;
+		count = ARRAY_SIZE(audio_heaps);
+	}
+
+	for (i = 0; i < count; i++) {
+		heap = dma_heap_find(names[i]);
+		if (heap) {
+			*heap_name = names[i];
+			return heap;
+		}
+	}
+
+	return NULL;
+}
+
 /**
  * msm_audio_ion_alloc -
  *        Allocs ION memory for given client name
@@ -366,6 +405,7 @@ int msm_audio_ion_alloc(struct dma_buf **dma_buf, size_t bufsz,
 	int rc = -EINVAL;
 	unsigned long err_ion_ptr = 0;
 	struct dma_heap *heap = NULL;
+	const char *heap_name = NULL;
 	struct dma_buf_map *dma_vmap = NULL;
 
 	if (!(msm_audio_ion_data.device_status & MSM_AUDIO_ION_PROBED)) {
@@ -383,25 +423,20 @@ int msm_audio_ion_alloc(struct dma_buf **dma_buf, size_t bufsz,
 		goto err;
 	}
 
-	if (msm_audio_ion_data.smmu_enabled == true) {
-		pr_debug("%s: system heap is used\n", __func__);
-		heap = dma_heap_find("qcom,system-uncached");
-		if (!heap) {
-			pr_err("Unable to find the system-uncached heap\n");
-			kfree(dma_vmap);
-			goto err;
-		}
-	} else {
-		pr_debug("%s: audio heap is used\n", __func__);
-		heap = dma_heap_find("qcom,audio");
-		if (!heap) {
-			pr_err("Unable to find the audio heap\n");
-			kfree(dma_vmap);
-			goto err;
-		}
+	heap = msm_audio_ion_find_heap(msm_audio_ion_data.smmu_enabled,
+				       &heap_name);
+	if (!heap) {
+		pr_err("%s: no usable dma-buf heap, smmu_enabled=%d\n",
+		       __func__, msm_audio_ion_data.smmu_enabled);
+		kfree(dma_vmap);
+		goto err;
 	}
 
+	pr_info_once("%s: using %s heap, smmu_enabled=%d\n", __func__,
+		     heap_name, msm_audio_ion_data.smmu_enabled);
+
 	*dma_buf = dma_heap_buffer_alloc(heap, bufsz, 0, 0);
+	dma_heap_put(heap);
 	if (IS_ERR_OR_NULL((void *)(*dma_buf))) {
 		if (IS_ERR((void *)(*dma_buf)))
 			err_ion_ptr = PTR_ERR((int *)(*dma_buf));

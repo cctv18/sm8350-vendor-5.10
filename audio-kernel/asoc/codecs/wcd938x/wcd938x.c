@@ -2125,8 +2125,15 @@ static int wcd938x_event_notify(struct notifier_block *block,
 	u16 event = (val & 0xffff);
 	int ret = 0;
 	struct wcd938x_priv *wcd938x = dev_get_drvdata((struct device *)data);
-	struct snd_soc_component *component = wcd938x->component;
+	struct snd_soc_component *component;
 	struct wcd_mbhc *mbhc;
+
+	if (!wcd938x)
+		return 0;
+
+	component = wcd938x->component;
+	if (!component)
+		return 0;
 
 	switch (event) {
 	case BOLERO_SLV_EVT_TX_CH_HOLD_CLEAR:
