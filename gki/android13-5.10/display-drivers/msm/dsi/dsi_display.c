@@ -6990,7 +6990,10 @@ static void _dsi_display_populate_bit_clks(struct dsi_display *display, int star
 		if (!src)
 			return;
 
-		if (!src->priv_info->bit_clk_list.count)
+		if (!src->priv_info->bit_clk_list.count ||
+		    !src->priv_info->bit_clk_list.rates ||
+		    !src->priv_info->bit_clk_list.front_porches ||
+		    !src->priv_info->bit_clk_list.pixel_clks_khz)
 			continue;
 
 		src->timing.clk_rate_hz = src->priv_info->bit_clk_list.rates[0];
@@ -7041,6 +7044,10 @@ static int dsi_display_mode_dyn_clk_cpy(struct dsi_display *display,
 
 	count = dst->priv_info->bit_clk_list.count;
 	bit_clk_list = &dst->priv_info->bit_clk_list;
+	if (!count)
+		return 0;
+	if (!src->priv_info->bit_clk_list.rates)
+		return -EINVAL;
 	bit_clk_list->front_porches =
 			kcalloc(count, sizeof(u32), GFP_KERNEL);
 	if (!bit_clk_list->front_porches) {

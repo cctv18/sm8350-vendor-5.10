@@ -121,6 +121,8 @@
 #define DP_VCO_RATE_10800MHZDIV1000		10800000UL
 
 #define DP_PLL_NUM_CLKS				2
+#define DP_PLL_PROVIDER_CLKS			6
+#define DP_PLL_VCO_DIV_CLK_INDEX		5
 
 #define DP_5NM_C_READY		BIT(0)
 #define DP_5NM_FREQ_DONE	BIT(0)
@@ -835,14 +837,14 @@ int dp_pll_clock_register_5nm(struct dp_pll *pll)
 	if (!pll->clk_data)
 		return -ENOMEM;
 
-	pll->clk_data->clks = kcalloc(DP_PLL_NUM_CLKS, sizeof(struct clk *),
+	pll->clk_data->clks = kcalloc(DP_PLL_PROVIDER_CLKS, sizeof(struct clk *),
 			GFP_KERNEL);
 	if (!pll->clk_data->clks) {
 		kfree(pll->clk_data);
 		return -ENOMEM;
 	}
 
-	pll->clk_data->clk_num = DP_PLL_NUM_CLKS;
+	pll->clk_data->clk_num = DP_PLL_PROVIDER_CLKS;
 	pll->priv = &dp_pdb;
 	dp_pdb.pll = pll;
 	dp_pdb.pll_params = pll_params;
@@ -861,6 +863,15 @@ int dp_pll_clock_register_5nm(struct dp_pll *pll)
 		DP_ERR("Clock register failed rc=%d\n", rc);
 		goto clk_reg_fail;
 	}
+
+	/*
+	 * The display clock controller consumes the DP pixel clock parent as
+	 * cell 5 of this provider, matching the six-cell PLL clock layout used
+	 * by the Lahaina device tree.  The two rate clocks above already model
+	 * the link clock and the VCO divider, so expose the divider clock in
+	 * that cell as well.
+	 */
+	pll->clk_data->clks[DP_PLL_VCO_DIV_CLK_INDEX] = pll->clk_data->clks[1];
 
 	rc = of_clk_add_provider(pdev->dev.of_node,
 			of_clk_src_onecell_get, pll->clk_data);

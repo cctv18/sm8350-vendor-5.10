@@ -512,7 +512,8 @@ static int msm_drm_uninit(struct device *dev)
 	if (fbdev && priv->fbdev)
 		msm_fbdev_free(ddev);
 #endif /* CONFIG_DRM_FBDEV_EMULATION */
-	drm_atomic_helper_shutdown(ddev);
+	if (kms)
+		drm_atomic_helper_shutdown(ddev);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
 	msm_irq_uninstall(ddev);
 #else
@@ -822,6 +823,10 @@ static struct msm_kms *_msm_drm_component_init_helper(
 	ret = (kms)->funcs->hw_init(kms);
 	if (ret) {
 		DISP_DEV_ERR(dev, "kms hw init failed: %d\n", ret);
+		/* The kms is only half initialised; do not let the teardown
+		 * path drive atomic commits on it.
+		 */
+		priv->kms = NULL;
 		return ERR_PTR(ret);
 	}
 

@@ -596,6 +596,19 @@ int dp_connector_get_modes(struct drm_connector *connector,
 	return rc;
 }
 
+static void dp_drm_bridge_detach(struct drm_bridge *bridge)
+{
+	if (!bridge || !bridge->dev)
+		return;
+
+	if (bridge->funcs && bridge->funcs->detach)
+		bridge->funcs->detach(bridge);
+
+	list_del(&bridge->chain_node);
+	bridge->dev = NULL;
+	bridge->encoder = NULL;
+}
+
 int dp_drm_bridge_init(void *data, struct drm_encoder *encoder,
 	u32 max_mixer_count, u32 max_dsc_count)
 {
@@ -627,6 +640,7 @@ int dp_drm_bridge_init(void *data, struct drm_encoder *encoder,
 	rc = display->request_irq(display);
 	if (rc) {
 		DP_ERR("request_irq failed, rc=%d\n", rc);
+		dp_drm_bridge_detach(&bridge->base);
 		goto error_free_bridge;
 	}
 
@@ -646,7 +660,35 @@ void dp_drm_bridge_deinit(void *data)
 {
 	struct dp_display *display = data;
 	struct dp_bridge *bridge = display->bridge;
+	struct msm_drm_private *priv;
+	int i;
 
+	if (!bridge)
+		return;
+
+	/*
+	 * The bridge was attached to the encoder's bridge chain by
+	 * dp_drm_bridge_init(). drm_encoder_cleanup() walks that chain and
+	 * would dereference this object after it has been freed, so detach it
+	 * first and drop the bookkeeping entry in msm_drm_private.
+	 */
+	if (bridge->base.dev && bridge->base.encoder) {
+		priv = bridge->base.encoder->dev->dev_private;
+		if (priv) {
+			for (i = 0; i < priv->num_bridges; i++) {
+				if (priv->bridges[i] != &bridge->base)
+					continue;
+				memmove(&priv->bridges[i], &priv->bridges[i + 1],
+					(priv->num_bridges - i - 1) *
+					sizeof(priv->bridges[0]));
+				priv->num_bridges--;
+				break;
+			}
+		}
+		dp_drm_bridge_detach(&bridge->base);
+	}
+
+	display->bridge = NULL;
 	kfree(bridge);
 }
 

@@ -1433,11 +1433,12 @@ static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
 
 	bit_clk_list = &mode->priv_info->bit_clk_list;
 
-	bit_clk_list->count = utils->count_u32_elems(utils->data, "qcom,dsi-dyn-clk-list");
-	if (bit_clk_list->count < 1 || bit_clk_list->count > 100) {
+	rc = utils->count_u32_elems(utils->data, "qcom,dsi-dyn-clk-list");
+	if (rc < 1 || rc > 100) {
 		DSI_ERR("invalid number of bit clock values, must be between 1 and 100\n");
 		return -EINVAL;
 	}
+	bit_clk_list->count = rc;
 
 	bit_clk_list->rates = kcalloc(bit_clk_list->count, sizeof(u32), GFP_KERNEL);
 	if (!bit_clk_list->rates) {
@@ -1477,6 +1478,9 @@ error:
 	kfree(bit_clk_list->rates);
 	kfree(bit_clk_list->front_porches);
 	kfree(bit_clk_list->pixel_clks_khz);
+	bit_clk_list->rates = NULL;
+	bit_clk_list->front_porches = NULL;
+	bit_clk_list->pixel_clks_khz = NULL;
 
 	return rc;
 }
@@ -4219,9 +4223,21 @@ int dsi_panel_get_mode(struct dsi_panel *panel,
 		}
 
 		if (panel->dyn_clk_caps.dyn_clk_support) {
+			struct dsi_parser_utils panel_utils = *utils;
+
+			/*
+			 * Accept the dynamic clock list either on the timing node
+			 * or, as older device trees describe it, on the panel node.
+			 */
 			rc = dsi_panel_parse_dyn_clk_list(mode, utils);
-			if (rc)
+			if (rc) {
+				panel_utils.data = utils_data;
+				rc = dsi_panel_parse_dyn_clk_list(mode, &panel_utils);
+			}
+			if (rc) {
 				DSI_ERR("failed to parse dynamic clk rates, rc=%d\n", rc);
+				goto parse_fail;
+			}
 		}
 
 		rc = dsi_panel_parse_dsc_params(mode, utils);

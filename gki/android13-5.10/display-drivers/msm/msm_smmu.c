@@ -18,6 +18,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/of_address.h>
 #include <linux/of_platform.h>
 #include <linux/pm_runtime.h>
 #include <linux/qcom-dma-mapping.h>
@@ -191,6 +192,16 @@ static int msm_smmu_one_to_one_map(struct msm_mmu *mmu, uint32_t iova,
 
 	if (!client || !client->domain)
 		return -ENODEV;
+
+	/*
+	 * The bootloader may already have mapped the continuous splash
+	 * buffer in this domain. Keep that identity mapping instead of
+	 * failing the handoff with -EEXIST.
+	 */
+	if (iommu_iova_to_phys(client->domain, dest_address) == dest_address) {
+		dev_dbg(client->dev, "range %pa already mapped\n", &dest_address);
+		return 0;
+	}
 
 	ret = iommu_map(client->domain, dest_address, dest_address,
 			size, prot);
@@ -421,6 +432,11 @@ static struct device *msm_smmu_device_add(struct device *dev,
 		return ERR_PTR(-ENODEV);
 	}
 
+	if (!smmu->client->domain) {
+		DRM_DEBUG("domain %d has no attached iommu context\n", domain);
+		return ERR_PTR(-ENODEV);
+	}
+
 	return smmu->client->dev;
 }
 
@@ -509,6 +525,52 @@ static const struct component_ops msm_smmu_comp_ops = {
  * Registers the clks as each context bank has its own clks, for which voting
  * has to be done everytime before using that context bank.
  */
+/*
+ * Keep the bootloader framebuffer reachable from the display SMMU domain.
+ * The bootloader leaves the display pipeline scanning out of the reserved
+ * splash buffer, so the identity mapping has to exist before the first
+ * packed display transaction is validated against the fresh page tables.
+ */
+static void msm_smmu_premap_splash(struct msm_smmu_client *client)
+{
+	struct device_node *parent, *node;
+	struct resource r;
+	phys_addr_t base;
+	size_t size;
+	int ret;
+
+	if (!client || !client->domain || client->secure)
+		return;
+
+	parent = of_find_node_by_path("/reserved-memory");
+	if (!parent)
+		return;
+
+	node = of_find_node_by_name(parent, "splash_region");
+	of_node_put(parent);
+	if (!node)
+		return;
+
+	ret = of_address_to_resource(node, 0, &r);
+	of_node_put(node);
+	if (ret)
+		return;
+
+	base = r.start;
+	size = resource_size(&r);
+	if (iommu_iova_to_phys(client->domain, base) == base)
+		return;
+
+	ret = iommu_map(client->domain, base, base, size,
+			IOMMU_READ | IOMMU_NOEXEC);
+	if (ret)
+		dev_err(client->dev, "failed to premap splash %pa+%zx: %d\n",
+				&base, size, ret);
+	else
+		dev_info(client->dev, "premapped splash %pa+%zx\n",
+				&base, size);
+}
+
 static int msm_smmu_probe(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
@@ -537,8 +599,31 @@ static int msm_smmu_probe(struct platform_device *pdev)
 	client->dev = &pdev->dev;
 	client->domain = iommu_get_domain_for_dev(client->dev);
 	if (!client->domain) {
-		DISP_DEV_ERR(&pdev->dev, "iommu get domain for dev failed\n");
-		return -EINVAL;
+		if (!domain->secure) {
+			DISP_DEV_ERR(&pdev->dev,
+				"iommu get domain for dev failed\n");
+			return -EINVAL;
+		}
+
+		/*
+		 * The secure context bank may be unavailable when the
+		 * bootloader/hypervisor has not assigned its page tables to
+		 * the secure VM. Keep the component present so the DRM master
+		 * can still bind, but do not advertise a secure address space.
+		 */
+		dev_warn(&pdev->dev,
+				"secure display SMMU unavailable; secure mappings disabled\n");
+		client->compat = match->compatible;
+		client->secure = true;
+		client->domain_attached = false;
+		platform_set_drvdata(pdev, client);
+		mutex_lock(&smmu_list_lock);
+		list_add(&client->smmu_list, &sde_smmu_list);
+		mutex_unlock(&smmu_list_lock);
+		ret = component_add(&pdev->dev, &msm_smmu_comp_ops);
+		if (ret)
+			pr_err("component add failed\n");
+		return ret;
 	}
 	client->compat = match->compatible;
 	client->secure = domain->secure;
@@ -561,6 +646,8 @@ static int msm_smmu_probe(struct platform_device *pdev)
 	mutex_lock(&smmu_list_lock);
 	list_add(&client->smmu_list, &sde_smmu_list);
 	mutex_unlock(&smmu_list_lock);
+
+	msm_smmu_premap_splash(client);
 
 	ret = component_add(&pdev->dev, &msm_smmu_comp_ops);
 	if (ret)

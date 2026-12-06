@@ -228,11 +228,12 @@ static int dp_power_clk_init(struct dp_power_private *power, bool enable)
 		}
 
 		power->xo_clk = clk_get(dev, "rpmh_cxo_clk");
+		if (IS_ERR(power->xo_clk))
+			power->xo_clk = clk_get(dev, "bi_tcxo");
 		if (IS_ERR(power->xo_clk)) {
-			DP_ERR("Unable to get XO clk: %d\n", PTR_ERR(power->xo_clk));
-			rc = PTR_ERR(power->xo_clk);
+			DP_WARN("XO clock unavailable: %ld\n",
+					PTR_ERR(power->xo_clk));
 			power->xo_clk = NULL;
-			goto err_xo_clk;
 		}
 
 		if (power->parser->has_mst) {
@@ -249,6 +250,11 @@ static int dp_power_clk_init(struct dp_power_private *power, bool enable)
 		if (power->pixel1_clk_rcg)
 			clk_put(power->pixel1_clk_rcg);
 
+		if (power->xo_clk) {
+			clk_put(power->xo_clk);
+			power->xo_clk = NULL;
+		}
+
 		if (power->pixel_parent)
 			clk_put(power->pixel_parent);
 
@@ -260,11 +266,15 @@ static int dp_power_clk_init(struct dp_power_private *power, bool enable)
 
 	return rc;
 err_pixel1_clk_rcg:
-	clk_put(power->xo_clk);
-err_xo_clk:
-	clk_put(power->pixel_parent);
+	if (power->xo_clk) {
+		clk_put(power->xo_clk);
+		power->xo_clk = NULL;
+	}
 err_pixel_parent:
-	clk_put(power->pixel_clk_rcg);
+	if (power->pixel_clk_rcg) {
+		clk_put(power->pixel_clk_rcg);
+		power->pixel_clk_rcg = NULL;
+	}
 err_pixel_clk_rcg:
 	dp_power_clk_put(power);
 exit:

@@ -674,33 +674,29 @@ void sde_encoder_destroy(struct drm_encoder *drm_enc)
 	sde_rsc_client_destroy(sde_enc->rsc_client);
 
 	for (i = 0; i < num_encs; i++) {
-		struct sde_encoder_phys *phys;
+		struct sde_encoder_phys *vid = sde_enc->phys_vid_encs[i];
+		struct sde_encoder_phys *cmd = sde_enc->phys_cmd_encs[i];
+		struct sde_encoder_phys *phys = sde_enc->phys_encs[i];
 
-		phys = sde_enc->phys_vid_encs[i];
-		if (phys && phys->ops.destroy) {
-			phys->ops.destroy(phys);
-			--sde_enc->num_phys_encs;
-			sde_enc->phys_vid_encs[i] = NULL;
-		}
+		if (vid && vid->ops.destroy)
+			vid->ops.destroy(vid);
 
-		phys = sde_enc->phys_cmd_encs[i];
-		if (phys && phys->ops.destroy) {
-			phys->ops.destroy(phys);
-			--sde_enc->num_phys_encs;
-			sde_enc->phys_cmd_encs[i] = NULL;
-		}
+		if (cmd && cmd != vid && cmd->ops.destroy)
+			cmd->ops.destroy(cmd);
 
-		phys = sde_enc->phys_encs[i];
-		if (phys && phys->ops.destroy) {
+		/*
+		 * phys_encs[] aliases the active physical encoder entry.  Destroy
+		 * it only when it is not one of the vid/cmd entries handled above,
+		 * otherwise the same object would be freed twice.
+		 */
+		if (phys && phys != vid && phys != cmd && phys->ops.destroy)
 			phys->ops.destroy(phys);
-			--sde_enc->num_phys_encs;
-			sde_enc->phys_encs[i] = NULL;
-		}
+
+		sde_enc->phys_vid_encs[i] = NULL;
+		sde_enc->phys_cmd_encs[i] = NULL;
+		sde_enc->phys_encs[i] = NULL;
 	}
 
-	if (sde_enc->num_phys_encs)
-		SDE_ERROR_ENC(sde_enc, "expected 0 num_phys_encs not %d\n",
-				sde_enc->num_phys_encs);
 	sde_enc->num_phys_encs = 0;
 	mutex_unlock(&sde_enc->enc_lock);
 

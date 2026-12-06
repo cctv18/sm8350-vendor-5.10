@@ -112,6 +112,10 @@ static const char * const iommu_ports[] = {
  */
 static bool sdecustom = true;
 module_param(sdecustom, bool, 0400);
+static bool cont_splash_handoff = true;
+module_param(cont_splash_handoff, bool, 0400);
+MODULE_PARM_DESC(cont_splash_handoff,
+	"Hand off the bootloader framebuffer (default: enabled)");
 MODULE_PARM_DESC(sdecustom, "Enable customizations for sde clients");
 
 static int sde_kms_hw_init(struct msm_kms *kms);
@@ -1928,7 +1932,7 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 				&wb_ops,
 				DRM_CONNECTOR_POLL_HPD,
 				DRM_MODE_CONNECTOR_VIRTUAL);
-		if (connector) {
+		if (!IS_ERR_OR_NULL(connector)) {
 			priv->encoders[priv->num_encoders++] = encoder;
 			priv->connectors[priv->num_connectors++] = connector;
 		} else {
@@ -1971,7 +1975,7 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 					&dsi_ops,
 					DRM_CONNECTOR_POLL_HPD,
 					DRM_MODE_CONNECTOR_DSI);
-		if (connector) {
+		if (!IS_ERR_OR_NULL(connector)) {
 			priv->encoders[priv->num_encoders++] = encoder;
 			priv->connectors[priv->num_connectors++] = connector;
 		} else {
@@ -2011,6 +2015,17 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 	if (sde_kms->catalog->allowed_dsc_reservation_switch &
 			SDE_DP_DSC_RESERVATION_SWITCH)
 		max_dp_dsc_count = sde_kms->catalog->dsc_count;
+
+	/*
+	 * Bring-up: the DP altmode/HPD stack is not functional on this
+	 * kernel yet and its connector teardown is still under debug.
+	 * Do not create DP encoders/connectors until it is fixed.
+	 */
+	if (sde_kms->dp_display_count)
+		SDE_INFO("skipping %d DP display(s) during bring-up\n",
+				sde_kms->dp_display_count);
+	sde_kms->dp_display_count = 0;
+
 	/* dp */
 	for (i = 0; i < sde_kms->dp_display_count &&
 			priv->num_encoders < max_encoders; ++i) {
@@ -2047,13 +2062,14 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 					&dp_ops,
 					DRM_CONNECTOR_POLL_HPD,
 					DRM_MODE_CONNECTOR_DisplayPort);
-		if (connector) {
+		if (!IS_ERR_OR_NULL(connector)) {
 			priv->encoders[priv->num_encoders++] = encoder;
 			priv->connectors[priv->num_connectors++] = connector;
 		} else {
 			SDE_ERROR("dp %d connector init failed\n", i);
 			dp_drm_bridge_deinit(display);
 			sde_encoder_destroy(encoder);
+			continue;
 		}
 
 		/* update display cap to MST_MODE for DP MST encoders */
@@ -2100,19 +2116,23 @@ static void _sde_kms_drm_obj_destroy(struct sde_kms *sde_kms)
 	priv = sde_kms->dev->dev_private;
 
 	for (i = 0; i < priv->num_crtcs; i++)
-		priv->crtcs[i]->funcs->destroy(priv->crtcs[i]);
+		if (priv->crtcs[i])
+			priv->crtcs[i]->funcs->destroy(priv->crtcs[i]);
 	priv->num_crtcs = 0;
 
 	for (i = 0; i < priv->num_planes; i++)
-		priv->planes[i]->funcs->destroy(priv->planes[i]);
+		if (priv->planes[i])
+			priv->planes[i]->funcs->destroy(priv->planes[i]);
 	priv->num_planes = 0;
 
 	for (i = 0; i < priv->num_connectors; i++)
-		priv->connectors[i]->funcs->destroy(priv->connectors[i]);
+		if (priv->connectors[i])
+			priv->connectors[i]->funcs->destroy(priv->connectors[i]);
 	priv->num_connectors = 0;
 
 	for (i = 0; i < priv->num_encoders; i++)
-		priv->encoders[i]->funcs->destroy(priv->encoders[i]);
+		if (priv->encoders[i])
+			priv->encoders[i]->funcs->destroy(priv->encoders[i]);
 	priv->num_encoders = 0;
 
 	_sde_kms_release_displays(sde_kms);
@@ -4379,7 +4399,16 @@ static int _sde_kms_mmu_init(struct sde_kms *sde_kms)
 #else
 		ret = mmu->funcs->set_attribute(mmu, DOMAIN_ATTR_EARLY_MAP,
 				 &early_map);
-		if (ret) {
+		if (ret == -ENODEV) {
+			/*
+			 * The GKI arm-smmu implementation does not expose the
+			 * downstream early-map attribute.  Translations are
+			 * managed by the IOMMU core, so there is nothing to
+			 * disable here.
+			 */
+			SDE_DEBUG("early-map attribute unsupported, skipping\n");
+			ret = 0;
+		} else if (ret) {
 			SDE_ERROR("failed to set_att ret:%d, early_map:%d\n",
 					ret, early_map);
 			goto enable_trans_fail;
@@ -4713,6 +4742,12 @@ static int _sde_kms_get_splash_data(struct sde_splash_data *data)
 
 	if (!data)
 		return -EINVAL;
+
+	if (!cont_splash_handoff) {
+		SDE_INFO("continuous splash handoff disabled\n");
+		memset(data, 0, sizeof(*data));
+		return -EINVAL;
+	}
 
 	memset(data, 0, sizeof(*data));
 

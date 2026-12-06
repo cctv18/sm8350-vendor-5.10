@@ -1696,12 +1696,21 @@ static int _sde_sspp_setup_dmas(struct device_node *np,
 					rc = PTR_ERR(props_tmp);
 					props_tmp = NULL;
 					goto end;
-				} else if (!props_tmp->exists[DMA_SUBBLOCK_INDEX]) {
-					SDE_ERROR("dgm sub-block index must be defined");
-					goto end;
 				}
 
-				i = PROP_VALUE_ACCESS(props_tmp->values, DMA_SUBBLOCK_INDEX, 0);
+				/*
+				 * Older device trees list the DMA sub-blocks in order
+				 * without a cell-index property.  Fall back to the
+				 * first free slot to keep those trees working.
+				 */
+				if (props_tmp->exists[DMA_SUBBLOCK_INDEX]) {
+					i = PROP_VALUE_ACCESS(props_tmp->values,
+							DMA_SUBBLOCK_INDEX, 0);
+				} else {
+					for (i = 0; i < SSPP_SUBBLK_COUNT_MAX; i++)
+						if (!props[i])
+							break;
+				}
 				if (i >= SSPP_SUBBLK_COUNT_MAX) {
 					SDE_ERROR("dgm sub-block index greater than max: %d", i);
 					goto end;
@@ -3538,8 +3547,10 @@ static int sde_cache_parse_dt(struct device_node *np,
 
 		slice = llcc_slice_getd(usecase_id);
 		if (IS_ERR_OR_NULL(slice)) {
-			SDE_ERROR("failed to get system cache %ld\n", PTR_ERR(slice));
-			return -EINVAL;
+			SDE_ERROR("system cache %d unavailable (%ld), disabling img cache\n",
+				 i, PTR_ERR(slice));
+			clear_bit(i, sde_cfg->sde_sys_cache_type_map);
+			continue;
 		}
 
 		sc_cfg->llcc_uid = usecase_id;

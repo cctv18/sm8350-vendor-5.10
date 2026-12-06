@@ -861,41 +861,94 @@ static const struct clk_ops pll_pclk_ops = {
  *
  */
 
-static struct dsi_pll_clk dsi0_phy_pll_out_byteclk = {
-	.hw.init = &(struct clk_init_data){
-			.name = "dsi0_phy_pll_out_byteclk",
-			.ops = &pll_byteclk_ops,
-	},
+/*
+ * The MTP8350 display device tree describes the downstream 5nm DSI PLL
+ * clock tree.  Keep the full onecell index space and expose the byte and
+ * pixel clock muxes (and their cphy/shadow siblings) that the panel
+ * references.  The PLL itself is programmed by the PHY configure path;
+ * these clock objects only carry the rates that path has computed.
+ */
+static const char * const dsi_pll_clk_names[] = {
+	[0] = "dsi0pll_vco_clk",
+	[1] = "dsi0pll_pll_out_div",
+	[2] = "dsi0pll_bitclk_src",
+	[3] = "src_byte_clk0",
+	[4] = "dsi0pll_post_bit_div",
+	[5] = "dsi0pll_post_vco_div",
+	[6] = "mux_byte_clk0",
+	[7] = "dsi0pll_pclk_src_mux",
+	[8] = "src_pixel_clk0",
+	[9] = "mux_pixel_clk0",
+	[10] = "dsi0pll_shadow_vco_clk",
+	[11] = "dsi0pll_shadow_pll_out_div",
+	[12] = "dsi0pll_shadow_bitclk_src",
+	[13] = "shadow_byte_clk0",
+	[14] = "dsi0pll_shadow_post_bit_div",
+	[15] = "dsi0pll_shadow_post_vco_div",
+	[16] = "dsi0pll_shadow_pclk_src_mux",
+	[17] = "shadow_pixel_clk0",
+	[18] = "cphy_byte_clk0",
+	[19] = "dsi0pll_post_vco_div3_5",
+	[20] = "dsi0pll_cphy_pclk_src_mux",
+	[21] = "cphy_pixel_clk0",
+	[22] = "shadow_cphybyte_clk0",
+	[23] = "dsi0pll_shadow_post_vco_div3_5",
+	[24] = "dsi0pll_shadow_cphy_pclk_src_mux",
+	[25] = "shadow_cphypixel_clk0",
+	[26] = "dsi1pll_vco_clk",
+	[27] = "dsi1pll_pll_out_div",
+	[28] = "dsi1pll_bitclk_src",
+	[29] = "src_byte_clk1",
+	[30] = "dsi1pll_post_bit_div",
+	[31] = "dsi1pll_post_vco_div",
+	[32] = "mux_byte_clk1",
+	[33] = "dsi1pll_pclk_src_mux",
+	[34] = "src_pixel_clk1",
+	[35] = "mux_pixel_clk1",
+	[36] = "dsi1pll_shadow_vco_clk",
+	[37] = "dsi1pll_shadow_pll_out_div",
+	[38] = "dsi1pll_shadow_bitclk_src",
+	[39] = "shadow_byte_clk1",
+	[40] = "dsi1pll_shadow_post_bit_div",
+	[41] = "dsi1pll_shadow_post_vco_div",
+	[42] = "dsi1pll_shadow_pclk_src_mux",
+	[43] = "shadow_pixel_clk1",
+	[44] = "cphy_byte_clk1",
+	[45] = "dsi1pll_post_vco_div3_5",
+	[46] = "dsi1pll_cphy_pclk_src_mux",
+	[47] = "cphy_pixel_clk1",
+	[48] = "shadow_cphybyte_clk1",
+	[49] = "dsi1pll_shadow_post_vco_div3_5",
+	[50] = "dsi1pll_shadow_cphy_pclk_src_mux",
+	[51] = "shadow_cphypixel_clk1",
 };
 
-static struct dsi_pll_clk dsi1_phy_pll_out_byteclk = {
-	.hw.init = &(struct clk_init_data){
-			.name = "dsi1_phy_pll_out_byteclk",
-			.ops = &pll_byteclk_ops,
-	},
-};
-
-static struct dsi_pll_clk dsi0_phy_pll_out_dsiclk = {
-	.hw.init = &(struct clk_init_data){
-			.name = "dsi0_phy_pll_out_dsiclk",
-			.ops = &pll_pclk_ops,
-	},
-};
-
-static struct dsi_pll_clk dsi1_phy_pll_out_dsiclk = {
-	.hw.init = &(struct clk_init_data){
-			.name = "dsi1_phy_pll_out_dsiclk",
-			.ops = &pll_pclk_ops,
-	},
-};
+static bool dsi_pll_clk_is_pixel(unsigned int idx)
+{
+	switch (idx) {
+	case 7: case 8: case 9:
+	case 16: case 17:
+	case 20: case 21:
+	case 24: case 25:
+	case 33: case 34: case 35:
+	case 42: case 43:
+	case 46: case 47:
+	case 50: case 51:
+		return true;
+	default:
+		return false;
+	}
+}
 
 int dsi_pll_clock_register_5nm(struct platform_device *pdev,
 				  struct dsi_pll_resource *pll_res)
 {
-	int rc = 0, ndx;
+	int rc = 0, i, first, last;
 	struct clk *clk;
 	struct clk_onecell_data *clk_data;
-	int num_clks = 4;
+	struct dsi_pll_clk *clks;
+	struct clk_init_data *init;
+	unsigned int num_clks = ARRAY_SIZE(dsi_pll_clk_names);
 
 	if (!pdev || !pdev->dev.of_node ||
 			!pll_res || !pll_res->pll_base || !pll_res->phy_base) {
@@ -903,16 +956,14 @@ int dsi_pll_clock_register_5nm(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	ndx = pll_res->index;
-
-	if (ndx >= DSI_PLL_MAX) {
+	if (pll_res->index >= DSI_PLL_MAX) {
 		DSI_PLL_ERR(pll_res, "not supported\n");
 		return -EINVAL;
 	}
 
-	pll_rsc_db[ndx] = pll_res;
-	plls[ndx].rsc = pll_res;
-	pll_res->priv = &plls[ndx];
+	pll_rsc_db[pll_res->index] = pll_res;
+	plls[pll_res->index].rsc = pll_res;
+	pll_res->priv = &plls[pll_res->index];
 	pll_res->vco_delay = VCO_DELAY_USEC;
 	pll_res->vco_min_rate = 600000000;
 	pll_res->vco_ref_clk_rate = 19200000UL;
@@ -924,74 +975,56 @@ int dsi_pll_clock_register_5nm(struct platform_device *pdev,
 	if (!clk_data)
 		return -ENOMEM;
 
-	clk_data->clks = devm_kzalloc(&pdev->dev, (num_clks *
-				sizeof(struct clk *)), GFP_KERNEL);
+	clk_data->clks = devm_kcalloc(&pdev->dev, num_clks,
+				sizeof(struct clk *), GFP_KERNEL);
 	if (!clk_data->clks)
 		return -ENOMEM;
 
 	clk_data->clk_num = num_clks;
 
-	/* Establish client data */
-	if (ndx == 0) {
-		dsi0_phy_pll_out_byteclk.priv = pll_res;
-		dsi0_phy_pll_out_dsiclk.priv = pll_res;
+	clks = devm_kcalloc(&pdev->dev, num_clks,
+				sizeof(struct dsi_pll_clk), GFP_KERNEL);
+	if (!clks)
+		return -ENOMEM;
 
-		clk = devm_clk_register(&pdev->dev,
-				&dsi0_phy_pll_out_byteclk.hw);
-		if (IS_ERR(clk)) {
-			DSI_PLL_ERR(pll_res,
-				"clk registration failed for DSI clock\n");
-			rc = -EINVAL;
-			goto clk_register_fail;
-		}
-		clk_data->clks[0] = clk;
+	init = devm_kcalloc(&pdev->dev, num_clks,
+				sizeof(struct clk_init_data), GFP_KERNEL);
+	if (!init)
+		return -ENOMEM;
 
-		clk = devm_clk_register(&pdev->dev,
-				&dsi0_phy_pll_out_dsiclk.hw);
-		if (IS_ERR(clk)) {
-			DSI_PLL_ERR(pll_res,
-				"clk registration failed for DSI clock\n");
-			rc = -EINVAL;
-			goto clk_register_fail;
-		}
-		clk_data->clks[1] = clk;
-
-
-		rc = of_clk_add_provider(pdev->dev.of_node,
-				of_clk_src_onecell_get, clk_data);
+	if (pll_res->index == 0) {
+		first = 0;
+		last = 25;
 	} else {
-		dsi1_phy_pll_out_byteclk.priv = pll_res;
-		dsi1_phy_pll_out_dsiclk.priv = pll_res;
-
-
-		clk = devm_clk_register(&pdev->dev,
-				&dsi1_phy_pll_out_byteclk.hw);
-		if (IS_ERR(clk)) {
-			DSI_PLL_ERR(pll_res,
-				"clk registration failed for DSI clock\n");
-			rc = -EINVAL;
-			goto clk_register_fail;
-		}
-		clk_data->clks[2] = clk;
-
-		clk = devm_clk_register(&pdev->dev,
-				&dsi1_phy_pll_out_dsiclk.hw);
-		if (IS_ERR(clk)) {
-			DSI_PLL_ERR(pll_res,
-				"clk registration failed for DSI clock\n");
-			rc = -EINVAL;
-			goto clk_register_fail;
-		}
-		clk_data->clks[3] = clk;
-
-		rc = of_clk_add_provider(pdev->dev.of_node,
-				of_clk_src_onecell_get, clk_data);
+		first = 26;
+		last = 51;
 	}
+
+	for (i = first; i <= last; i++) {
+		init[i].name = dsi_pll_clk_names[i];
+		init[i].ops = dsi_pll_clk_is_pixel(i) ?
+				&pll_pclk_ops : &pll_byteclk_ops;
+
+		clks[i].priv = pll_res;
+		clks[i].hw.init = &init[i];
+
+		clk = devm_clk_register(&pdev->dev, &clks[i].hw);
+		if (IS_ERR(clk)) {
+			DSI_PLL_ERR(pll_res,
+				"clk registration failed for DSI clock:%d\n", i);
+			rc = -EINVAL;
+			goto clk_register_fail;
+		}
+		clk_data->clks[i] = clk;
+	}
+
+	rc = of_clk_add_provider(pdev->dev.of_node,
+			of_clk_src_onecell_get, clk_data);
 	if (!rc) {
 		DSI_PLL_INFO(pll_res, "Registered clocks successfully\n");
-
 		return rc;
 	}
+
 clk_register_fail:
 	return rc;
 }
