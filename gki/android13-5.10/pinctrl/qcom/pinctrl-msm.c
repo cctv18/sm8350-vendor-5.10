@@ -1519,5 +1519,11 @@ bool msm_gpio_get_pin_address(unsigned int gpio_num, struct resource *res)
 }
 EXPORT_SYMBOL(msm_gpio_get_pin_address);
 
+int msm_gpio_mpm_wake_set(unsigned int gpio, bool enable)
+{
+	return -ENOENT;
+}
+EXPORT_SYMBOL(msm_gpio_mpm_wake_set);
+
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. pinctrl-msm driver");
 MODULE_LICENSE("GPL v2");

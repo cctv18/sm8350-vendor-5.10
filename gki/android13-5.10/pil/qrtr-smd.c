@@ -75,7 +75,7 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 
 	dev_set_drvdata(&rpdev->dev, qdev);
 
-	dev_dbg(&rpdev->dev, "Qualcomm SMD QRTR driver probed\n");
+	dev_info(&rpdev->dev, "Qualcomm SMD QRTR driver probed\n");
 
 	return 0;
 }

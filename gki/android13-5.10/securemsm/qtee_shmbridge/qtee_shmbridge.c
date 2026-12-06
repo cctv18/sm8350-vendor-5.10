@@ -14,6 +14,7 @@
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/qcom_scm.h>
+
 #include <linux/dma-mapping.h>
 #include <linux/msm_ion.h>
 #include <soc/qcom/qseecomi.h>
@@ -21,6 +22,10 @@
 #include <linux/of_platform.h>
 
 #include "qtee_shmbridge_internal.h"
+
+void qcom_scm_register_qtee_shmbridge_ops(bool (*is_enabled)(void),
+		int32_t (*alloc)(size_t, struct qtee_shm *),
+		void (*free)(struct qtee_shm *));
 
 #define DEFAULT_BRIDGE_SIZE	SZ_4M	/*4M*/
 #define MIN_BRIDGE_SIZE		SZ_4K   /*4K*/
@@ -452,6 +457,9 @@ static int qtee_shmbridge_init(struct platform_device *pdev)
 	pr_debug("qtee shmbridge registered default bridge with size %d bytes\n",
 			default_bridge.size);
 
+	qcom_scm_register_qtee_shmbridge_ops(qtee_shmbridge_is_enabled,
+			qtee_shmbridge_allocate_shm, qtee_shmbridge_free_shm);
+
 	mem_protection_enabled = scm_mem_protection_init_do();
 	pr_debug("MEM protection %s, %d\n",
 			(!mem_protection_enabled ? "Enabled" : "Not enabled"),
@@ -515,6 +523,8 @@ void __exit qtee_shmbridge_driver_exit(void)
 {
 	platform_driver_unregister(&qtee_shmbridge_driver);
 }
+module_init(qtee_shmbridge_driver_init);
+module_exit(qtee_shmbridge_driver_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("QTI TEE shared memory bridge driver");

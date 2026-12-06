@@ -44,7 +44,8 @@ static int glink_probe_ssr_cb(struct notifier_block *this,
 {
 	struct edge_info *einfo = container_of(this, struct edge_info, nb);
 
-	GLINK_INFO("received %ld for %s\n", code, einfo->ssr_label);
+	dev_info(einfo->dev, "subsys event %lu for %s\n",
+		 code, einfo->ssr_label);
 
 	switch (code) {
 	case SUBSYS_BEFORE_POWERUP:
@@ -174,7 +175,8 @@ static int probe_subsystem(struct device *dev, struct device_node *np,
 	einfo->notifier_handle = handle;
 
 	list_add_tail(&einfo->list, &edges->edges);
-	GLINK_INFO("probe successful for %s\n", einfo->ssr_label);
+	dev_info(dev, "glink probe for %s, transport %s\n",
+		 einfo->ssr_label, transport);
 
 	return 0;
 
