@@ -74,7 +74,8 @@ int cam_ipe_probe(struct platform_device *pdev)
 		"cell-index", &hw_idx);
 
 	cam_cpas_get_hw_info(&query.camera_family,
-		&query.camera_version, &query.cpas_version, &cam_caps);
+		&query.camera_version, &query.cpas_version, &cam_caps,
+			NULL);
 	if ((!(cam_caps & CPAS_IPE1_BIT)) && (hw_idx)) {
 		CAM_ERR(CAM_ICP, "IPE1 hw idx = %d\n", hw_idx);
 		return -EINVAL;

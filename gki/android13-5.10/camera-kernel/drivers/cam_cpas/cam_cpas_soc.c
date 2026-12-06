@@ -474,7 +474,8 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 	uint32_t fuse_addr, fuse_bit;
 	uint32_t fuse_val = 0, feature;
 	uint32_t enable_type = 0, hw_id = 0;
-	int count = 0, i = 0, num_feature = 0;
+	int count = 0, i = 0, num_feature = 0, num_fuse = 0;
+	uint32_t j;
 
 	of_node = pdev->dev.of_node;
 	count = of_property_count_u32_elems(of_node, "cam_hw_fuse");
@@ -503,6 +504,20 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 		fuse = ioremap(fuse_addr, 4);
 		if (fuse) {
 			fuse_val = cam_io_r(fuse);
+			for (j = 0; (j < (uint32_t)num_fuse) &&
+				(j < CAM_CPAS_FUSES_MAX); j++) {
+				if (soc_private->fuse_info.fuse_val[j].fuse_id
+					== fuse_addr)
+					break;
+			}
+			if (j == (uint32_t)num_fuse &&
+				num_fuse < CAM_CPAS_FUSES_MAX) {
+				soc_private->fuse_info.fuse_val[j].fuse_id =
+					fuse_addr;
+				soc_private->fuse_info.fuse_val[j].fuse_val =
+					fuse_val;
+				num_fuse++;
+			}
 		} else {
 			/* if fuse ioremap is failed, disable the feature */
 			CAM_ERR(CAM_CPAS,
@@ -554,6 +569,7 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 	}
 
 end:
+	soc_private->fuse_info.num_fuses = num_fuse;
 	soc_private->num_feature_entries = num_feature;
 	return 0;
 }

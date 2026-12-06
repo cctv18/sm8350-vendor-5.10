@@ -519,10 +519,11 @@ int cam_cpas_reg_read(
  *
  */
 int cam_cpas_get_hw_info(
-	uint32_t                 *camera_family,
-	struct cam_hw_version    *camera_version,
-	struct cam_hw_version    *cpas_version,
-	uint32_t                 *cam_caps);
+	uint32_t                  *camera_family,
+	struct cam_hw_version     *camera_version,
+	struct cam_hw_version     *cpas_version,
+	uint32_t                  *cam_caps,
+	struct cam_cpas_fuse_info *cam_fuse_info);
 
 /**
  * cam_cpas_get_cpas_hw_version()

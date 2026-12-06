@@ -129,6 +129,7 @@ struct cam_cpas_private_soc {
 	uint32_t num_feature_entries;
 	struct cam_cpas_feature_info  feature_info[CAM_CPAS_MAX_FUSE_FEATURE];
 	uint32_t custom_id;
+	struct cam_cpas_fuse_info fuse_info;
 };
 
 void cam_cpas_util_debug_parse_data(struct cam_cpas_private_soc *soc_private);

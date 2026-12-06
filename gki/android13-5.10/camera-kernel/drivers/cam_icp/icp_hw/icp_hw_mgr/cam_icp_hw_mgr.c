@@ -5993,7 +5993,8 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 		mutex_init(&icp_hw_mgr.ctx_data[i].ctx_mutex);
 
 	cam_cpas_get_hw_info(&query.camera_family,
-		&query.camera_version, &query.cpas_version, &cam_caps);
+		&query.camera_version, &query.cpas_version, &cam_caps,
+			NULL);
 	cam_cpas_get_cpas_hw_version(&camera_hw_version);
 
 	if (camera_hw_version == CAM_CPAS_TITAN_480_V100) {
