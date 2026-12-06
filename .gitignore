@@ -18,3 +18,5 @@ Module.symvers
 *.orig-*
 *.pre-pack*
 backup/
+Module.symvers*
+*.pre-*
