@@ -196,7 +196,7 @@
 			phandle = <0x289>;
 		};
 
-		user_contig_region {
+		user_contig_mem: user_contig_region {
 			compatible = "shared-dma-pool";
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			reusable;
@@ -205,7 +205,7 @@
 			phandle = <0xe7>;
 		};
 
-		qseecom_region {
+		qseecom_mem: qseecom_region {
 			compatible = "shared-dma-pool";
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			reusable;
@@ -214,7 +214,7 @@
 			phandle = <0xd4>;
 		};
 
-		qseecom_ta_region {
+		qseecom_ta_mem: qseecom_ta_region {
 			compatible = "shared-dma-pool";
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			reusable;
@@ -6587,6 +6587,8 @@
 		};
 
 		qcom,gdsc@10f004 {
+			regulator-always-on;
+			regulator-boot-on;
 			compatible = "qcom,gdsc";
 			reg = <0x10f004 0x04>;
 			regulator-name = "gcc_usb30_prim_gdsc";
@@ -10869,6 +10871,9 @@
 		qseecom@c1700000 {
 			compatible = "qcom,qseecom";
 			memory-region = <0xd4>;
+			qseecom_ta_mem = <&qseecom_ta_mem>;
+			qseecom_mem = <&qseecom_mem>;
+			user_contig_mem = <&user_contig_mem>;
 			qcom,hlos-num-ce-hw-instances = <0x01>;
 			qcom,hlos-ce-hw-instance = <0x00>;
 			qcom,qsee-ce-hw-instance = <0x00>;
@@ -11761,9 +11766,11 @@
 		};
 
 		ssusb@a600000 {
-			compatible = "qcom,dwc-usb3-msm";
-			reg = <0xa600000 0x100000>;
-			reg-names = "core_base";
+			qcom,select-utmi-as-pipe-clk;
+			assigned-clocks = <0x31 0xb0 0x31 0xad>;
+			assigned-clock-rates = <19200000 200000000>;
+			compatible = "qcom,sm8350-dwc3", "qcom,dwc3";
+			reg = <0xa6f8800 0x400>;
 			iommus = <0x29 0x00 0x00>;
 			qcom,iommu-dma = "atomic";
 			qcom,iommu-dma-addr-pool = <0x90000000 0x60000000>;
@@ -11772,12 +11779,12 @@
 			#size-cells = <0x01>;
 			ranges;
 			dma-ranges;
-			interrupts-extended = <0x2a 0x0e 0x01 0x01 0x00 0x82 0x04 0x2a 0x11 0x04 0x2a 0x0f 0x01>;
-			interrupt-names = "dp_hs_phy_irq\0pwr_event_irq\0ss_phy_irq\0dm_hs_phy_irq";
+			interrupts-extended = <0x01 0x00 0x83 0x04 0x2a 0x11 0x04 0x2a 0x0f 0x03 0x2a 0x0e 0x03>;
+			interrupt-names = "hs_phy_irq", "ss_phy_irq", "dm_hs_phy_irq", "dp_hs_phy_irq";
 			qcom,use-pdc-interrupts;
 			USB3_GDSC-supply = <0xf2>;
 			clocks = <0x31 0xad 0x31 0x17 0x31 0x12 0x31 0xb0 0x31 0xb3>;
-			clock-names = "core_clk\0iface_clk\0bus_aggr_clk\0utmi_clk\0sleep_clk";
+			clock-names = "core", "cfg_noc", "iface", "mock_utmi", "sleep";
 			resets = <0x31 0x1a>;
 			reset-names = "core_reset";
 			qcom,core-clk-rate = <0xbebc200>;
@@ -11786,10 +11793,8 @@
 			qcom,pm-qos-latency = <0x2c>;
 			qcom,gsi-reg-offset = <0xfc 0x110 0x120 0x130 0x144 0x1a4>;
 			qcom,dwc-usb3-msm-tx-fifo-size = <0x6c30>;
-			usb-role-switch;
-			extcon = <0xf3>;
-			interconnect-names = "usb-ddr\0usb-ipa\0ddr-usb";
-			interconnects = <0x91 0x35 0x8e 0x200 0x91 0x35 0x93 0x212 0x92 0x02 0x93 0x231>;
+			interconnect-names = "usb-ddr", "apps-usb";
+			interconnects = <0x91 0x35 0x8e 0x200 0x92 0x02 0x93 0x231>;
 			qcom,usb-charger = <0xf4>;
 			phandle = <0x2a2>;
 
@@ -11797,7 +11802,8 @@
 				compatible = "snps,dwc3";
 				reg = <0xa600000 0xd93c>;
 				interrupts = <0x00 0x85 0x04>;
-				usb-phy = <0xf5 0xf6>;
+				phys = <0xf5>;
+				phy-names = "usb2-phy";
 				linux,sysdev_is_parent;
 				snps,disable-clk-gating;
 				snps,has-lpm-erratum;
@@ -11808,8 +11814,8 @@
 				snps,dis_u2_susphy_quirk;
 				snps,ssp-u3-u0-quirk;
 				tx-fifo-resize;
-				maximum-speed = "super-speed-plus";
-				dr_mode = "otg";
+				maximum-speed = "high-speed";
+				dr_mode = "peripheral";
 			};
 
 			qcom,usbbam@a704000 {
@@ -11850,17 +11856,15 @@
 		};
 
 		hsphy@88e3000 {
-			compatible = "qcom,usb-hsphy-snps-femto";
-			reg = <0x88e3000 0x114 0x88e2000 0x04>;
-			reg-names = "hsusb_phy_base\0eud_enable_reg";
-			vdd-supply = <0x1e>;
+			#phy-cells = <0>;
+			compatible = "qcom,sm8350-usb-hs-phy", "qcom,usb-snps-hs-7nm-phy";
+			reg = <0x88e3000 0x114>;
+			vdda-pll-supply = <0x1e>;
 			vdda18-supply = <0x24>;
 			vdda33-supply = <0x1d>;
-			qcom,vdd-voltage-level = <0x00 0xd6d80 0xd6d80>;
 			clocks = <0x38 0x00>;
-			clock-names = "ref_clk_src";
+			clock-names = "ref";
 			resets = <0x31 0x14>;
-			reset-names = "phy_reset";
 			qcom,param-override-seq = <0xe6 0x6c 0x0b 0x70 0x17 0x74>;
 			phandle = <0xf5>;
 		};
