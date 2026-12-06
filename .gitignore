@@ -12,3 +12,9 @@ Module.symvers.*.o.d
 *.symversions
 modules-only.symvers
 *.mod.o
+Module.symvers
+*.orig
+*.orig2
+*.orig-*
+*.pre-pack*
+backup/
