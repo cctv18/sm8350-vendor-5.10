@@ -8,7 +8,7 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 
-#include <dt-bindings/clock/qcom,gcc-sm8350.h>
+#include <dt-bindings/clock/qcom,gcc-lahaina.h>
 
 #include "clk-alpha-pll.h"
 #include "clk-branch.h"
@@ -3452,6 +3452,54 @@ static struct clk_branch gcc_video_axi1_clk = {
 	},
 };
 
+static struct clk_branch gcc_camera_ahb_clk = {
+	.halt_reg = 0x26004,
+	.halt_check = BRANCH_HALT_DELAY,
+	.hwcg_reg = 0x26004,
+	.hwcg_bit = 1,
+	.clkr = {
+		.enable_reg = 0x26004,
+		.enable_mask = BIT(0),
+		.hw.init = &(struct clk_init_data){
+			.name = "gcc_camera_ahb_clk",
+			.flags = CLK_IS_CRITICAL,
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
+static struct clk_branch gcc_disp_ahb_clk = {
+	.halt_reg = 0x27004,
+	.halt_check = BRANCH_HALT_DELAY,
+	.hwcg_reg = 0x27004,
+	.hwcg_bit = 1,
+	.clkr = {
+		.enable_reg = 0x27004,
+		.enable_mask = BIT(0),
+		.hw.init = &(struct clk_init_data){
+			.name = "gcc_disp_ahb_clk",
+			.flags = CLK_IS_CRITICAL,
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
+static struct clk_branch gcc_video_ahb_clk = {
+	.halt_reg = 0x28004,
+	.halt_check = BRANCH_HALT_DELAY,
+	.hwcg_reg = 0x28004,
+	.hwcg_bit = 1,
+	.clkr = {
+		.enable_reg = 0x28004,
+		.enable_mask = BIT(0),
+		.hw.init = &(struct clk_init_data){
+			.name = "gcc_video_ahb_clk",
+			.flags = CLK_IS_CRITICAL,
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
 static struct clk_regmap *gcc_sm8350_clocks[] = {
 	[GCC_AGGRE_NOC_PCIE_0_AXI_CLK] = &gcc_aggre_noc_pcie_0_axi_clk.clkr,
 	[GCC_AGGRE_NOC_PCIE_1_AXI_CLK] = &gcc_aggre_noc_pcie_1_axi_clk.clkr,
@@ -3644,6 +3692,10 @@ static struct clk_regmap *gcc_sm8350_clocks[] = {
 	[GCC_USB3_SEC_PHY_PIPE_CLK_SRC] = &gcc_usb3_sec_phy_pipe_clk_src.clkr,
 	[GCC_VIDEO_AXI0_CLK] = &gcc_video_axi0_clk.clkr,
 	[GCC_VIDEO_AXI1_CLK] = &gcc_video_axi1_clk.clkr,
+	[GCC_CAMERA_AHB_CLK] = &gcc_camera_ahb_clk.clkr,
+	[GCC_DISP_AHB_CLK] = &gcc_disp_ahb_clk.clkr,
+	[GCC_VIDEO_AHB_CLK] = &gcc_video_ahb_clk.clkr,
+
 };
 
 static const struct qcom_reset_map gcc_sm8350_resets[] = {
@@ -3728,6 +3780,7 @@ static const struct qcom_cc_desc gcc_sm8350_desc = {
 
 static const struct of_device_id gcc_sm8350_match_table[] = {
 	{ .compatible = "qcom,gcc-sm8350" },
+	{ .compatible = "qcom,lahaina-gcc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gcc_sm8350_match_table);
@@ -3774,17 +3827,15 @@ static struct platform_driver gcc_sm8350_driver = {
 	},
 };
 
-static int __init gcc_sm8350_init(void)
+int gcc_sm8350_init(void)
 {
 	return platform_driver_register(&gcc_sm8350_driver);
 }
-subsys_initcall(gcc_sm8350_init);
 
-static void __exit gcc_sm8350_exit(void)
+void gcc_sm8350_exit(void)
 {
 	platform_driver_unregister(&gcc_sm8350_driver);
 }
-module_exit(gcc_sm8350_exit);
 
 MODULE_DESCRIPTION("QTI GCC SM8350 Driver");
 MODULE_LICENSE("GPL v2");

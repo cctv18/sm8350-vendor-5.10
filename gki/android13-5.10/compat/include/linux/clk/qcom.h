@@ -20,9 +20,19 @@ enum branch_mem_flags {
 
 int qcom_clk_get_voltage(struct clk *clk, unsigned long rate);
 int qcom_clk_set_flags(struct clk *clk, unsigned long flags);
-void qcom_clk_dump(struct clk *clk, struct regulator *regulator,
-		   bool calltrace);
-void qcom_clk_bulk_dump(int num_clks, struct clk_bulk_data *clks,
-			struct regulator *regulator, bool calltrace);
+/*
+ * The clk module shipped with this kernel does not provide the debug clock
+ * dumps; they are only used from error paths, so they become no-ops here.
+ */
+static inline void qcom_clk_dump(struct clk *clk, struct regulator *regulator,
+				 bool calltrace)
+{
+}
+static inline void qcom_clk_bulk_dump(int num_clks,
+				      struct clk_bulk_data *clks,
+				      struct regulator *regulator,
+				      bool calltrace)
+{
+}
 
 #endif  /* __LINUX_CLK_QCOM_H_ */
