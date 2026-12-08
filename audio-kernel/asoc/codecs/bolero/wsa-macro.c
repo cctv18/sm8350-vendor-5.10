@@ -8,6 +8,7 @@
 #include <linux/io.h>
 #include <linux/platform_device.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/pm_runtime.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -855,11 +856,62 @@ static int wsa_macro_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 	u8 int_mux_cfg0_val = 0, int_mux_cfg1_val = 0;
 	bool adie_lb = false;
 
-	if (mute)
-		return 0;
-
 	if (!wsa_macro_get_data(component, &wsa_dev, &wsa_priv, __func__))
 		return -EINVAL;
+
+	if (mute) {
+		switch (dai->id) {
+		case WSA_MACRO_AIF1_PB:
+		case WSA_MACRO_AIF_MIX1_PB:
+			/*
+			 * The speaker PA is powered down by the DAPM PRE_PMD
+			 * handler as soon as the backend DAI is shut down.  If
+			 * the RX path still carries a signal, or a DC offset,
+			 * at that point, the PA discharge produces a current
+			 * spike large enough to collapse VBAT and trip the
+			 * PMIC UVLO comparator.  Mute the digital path and let
+			 * the DSM and PA output settle before the DAPM
+			 * sequence is allowed to remove power.
+			 */
+			for (j = 0; j < NUM_INTERPOLATORS; j++) {
+				reg = BOLERO_CDC_WSA_RX0_RX_PATH_CTL +
+						(j * WSA_MACRO_RX_PATH_OFFSET);
+				mix_reg = BOLERO_CDC_WSA_RX0_RX_PATH_MIX_CTL +
+						(j * WSA_MACRO_RX_PATH_OFFSET);
+				snd_soc_component_update_bits(component, reg,
+							0x10, 0x10);
+				snd_soc_component_update_bits(component,
+						mix_reg, 0x10, 0x10);
+			}
+			usleep_range(20000, 30000);
+			break;
+		default:
+			break;
+		}
+		return 0;
+	}
+
+	/*
+	 * Undo the digital mute applied above.  The mute must be released
+	 * before the RX interpolators are re-enabled, otherwise the next
+	 * playback would start with the RX path still muted.
+	 */
+	switch (dai->id) {
+	case WSA_MACRO_AIF1_PB:
+	case WSA_MACRO_AIF_MIX1_PB:
+		for (j = 0; j < NUM_INTERPOLATORS; j++) {
+			reg = BOLERO_CDC_WSA_RX0_RX_PATH_CTL +
+					(j * WSA_MACRO_RX_PATH_OFFSET);
+			mix_reg = BOLERO_CDC_WSA_RX0_RX_PATH_MIX_CTL +
+					(j * WSA_MACRO_RX_PATH_OFFSET);
+			snd_soc_component_update_bits(component, reg, 0x10, 0x00);
+			snd_soc_component_update_bits(component, mix_reg,
+						0x10, 0x00);
+		}
+		break;
+	default:
+		break;
+	}
 
 	switch (dai->id) {
 	case WSA_MACRO_AIF1_PB:
