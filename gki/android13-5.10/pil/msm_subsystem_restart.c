@@ -115,6 +115,29 @@ static const char * const restart_levels[] = {
 	[RESET_SUBSYS_COUPLED] = "RELATED",
 };
 
+/*
+ * Subsystems whose firmware runs entirely in its own protection domain.
+ * A firmware fault in one of them only invalidates the sessions it owns,
+ * so restart the subsystem in place instead of resetting the SoC.  The
+ * list is consulted when the device tree does not carry an explicit
+ * qcom,restart-level property, which keeps older device trees working.
+ */
+static const char * const restart_level_overrides[] = {
+	"evass",
+	"ipa_fws",
+};
+
+static int subsys_default_restart_level(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(restart_level_overrides); i++)
+		if (!strcmp(name, restart_level_overrides[i]))
+			return RESET_SUBSYS_COUPLED;
+
+	return RESET_SOC;
+}
+
 /**
  * struct subsys_tracking - track state of a subsystem or restart order
  * @p_state: private state of subsystem/order
@@ -1436,6 +1459,7 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 {
 	struct subsys_device *subsys;
 	struct device_node *ofnode = desc->dev->of_node;
+	u32 level;
 	int ret;
 
 	subsys = kzalloc(sizeof(*subsys), GFP_KERNEL);
@@ -1452,6 +1476,8 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 	subsys->desc->state = NULL;
 	strlcpy(subsys->desc->fw_name, desc->name,
 			sizeof(subsys->desc->fw_name));
+
+	subsys->restart_level = subsys_default_restart_level(desc->name);
 
 	subsys->notify = subsys_notif_add_subsys(desc->name);
 	subsys->early_notify = subsys_get_early_notif_info(desc->name);
@@ -1495,6 +1521,10 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 		ret = subsys_parse_devicetree(desc);
 		if (ret)
 			goto err_parse_device_tree;
+
+		if (!of_property_read_u32(ofnode, "qcom,restart-level", &level) &&
+		    level < RESET_LEVEL_MAX)
+			subsys->restart_level = level;
 
 		subsys->restart_order = update_restart_order(subsys);
 

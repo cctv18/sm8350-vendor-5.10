@@ -25,9 +25,16 @@ static inline int mem_buf_lend(struct dma_buf *dmabuf,
 
 typedef int (*mem_buf_dma_buf_destructor)(void *dtor_data);
 
+/*
+ * A dma-buf that did not come through the Gunyah mem-buf driver is owned
+ * exclusively by the local VM: no remote VM holds an ACL entry for it.
+ * Returning false here would mark every ordinary ION buffer as "not owned",
+ * which makes adsprpc treat it as protected memory and burn a secure SMMU
+ * context for it.
+ */
 static inline bool mem_buf_dma_buf_exclusive_owner(struct dma_buf *dmabuf)
 {
-	return false;
+	return true;
 }
 
 static inline int mem_buf_dma_buf_copy_vmperm(struct dma_buf *dmabuf,
