@@ -501,18 +501,6 @@ int cam_hw_cdm_set_cdm_blfifo_cfg(struct cam_hw_info *cdm_hw)
 				goto end;
 			}
 		}
-	} else {
-		for (i = 0; i < core->offsets->reg_data->num_bl_fifo; i++) {
-			rc = cam_cdm_write_hw_reg(cdm_hw,
-				core->offsets->bl_fifo_reg[i]->bl_fifo_cfg,
-				blfifo_cfg_mask);
-			if (rc) {
-				CAM_ERR(CAM_CDM,
-					"Unable to write to cdm irq mask register");
-				rc = -EIO;
-				goto end;
-			}
-		}
 	}
 end:
 	return rc;
@@ -610,6 +598,7 @@ int cam_hw_cdm_wait_for_bl_fifo(
 				rc = available_bl_slots - 1;
 				break;
 		} else if (0 == (available_bl_slots - 1)) {
+			reinit_completion(&core->bl_fifo[fifo_idx].bl_complete);
 			rc = cam_hw_cdm_enable_bl_done_irq(cdm_hw,
 				true, fifo_idx);
 			if (rc) {
@@ -1409,6 +1398,7 @@ irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
 	uint32_t user_data = 0;
 	uint32_t irq_status[CAM_CDM_BL_FIFO_MAX] = {0};
 	uint32_t irq_context_summary = 0xF;
+	uint8_t rst_done_cnt = 0;
 	bool work_status;
 	int i;
 
@@ -1456,8 +1446,16 @@ irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
 			continue;
 
 		if (irq_status[i] & CAM_CDM_IRQ_STATUS_RST_DONE_MASK) {
-			cdm_core->rst_done_cnt++;
-			continue;
+			rst_done_cnt++;
+			cdm_core->rst_done_cnt = rst_done_cnt;
+			CAM_DBG(CAM_CDM,
+				"reset done irq fifo=%d cnt=%u stat=0x%x",
+				i, rst_done_cnt, irq_status[i]);
+			if (!(irq_status[i] &
+				(CAM_CDM_IRQ_STATUS_INLINE_IRQ_MASK |
+				 CAM_CDM_IRQ_STATUS_BL_DONE_MASK |
+				 CAM_CDM_IRQ_STATUS_ERRORS)))
+				continue;
 		}
 
 		payload[i] = kzalloc(sizeof(struct cam_cdm_work_payload),
@@ -1505,17 +1503,16 @@ irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
 			payload[i] = NULL;
 		}
 	}
-	if (cdm_core->rst_done_cnt ==
-		cdm_core->offsets->reg_data->num_bl_fifo_irq) {
+	if (rst_done_cnt == cdm_core->offsets->reg_data->num_bl_fifo_irq) {
 		CAM_DBG(CAM_CDM, "CDM HW reset done IRQ");
 		complete(&cdm_core->reset_complete);
 	}
-	if (cdm_core->rst_done_cnt &&
-		cdm_core->rst_done_cnt !=
+	if (rst_done_cnt &&
+		rst_done_cnt !=
 			cdm_core->offsets->reg_data->num_bl_fifo_irq)
 		CAM_INFO(CAM_CDM,
 			"Reset IRQ received for %d fifos instead of %d",
-			cdm_core->rst_done_cnt,
+			rst_done_cnt,
 			cdm_core->offsets->reg_data->num_bl_fifo_irq);
 	return IRQ_HANDLED;
 }
@@ -1579,6 +1576,40 @@ int cam_hw_cdm_release_genirq_mem(void *hw_priv)
 	return rc;
 }
 
+static void cam_hw_cdm_dump_state(struct cam_hw_info *cdm_hw, const char *tag)
+{
+	struct cam_cdm *core = (struct cam_cdm *)cdm_hw->core_info;
+	uint32_t hw_ver = 0xdeadbeef, rst_cmd = 0xdeadbeef;
+	uint32_t core_cfg = 0xdeadbeef, core_en = 0xdeadbeef;
+	uint32_t irq_mask = 0xdeadbeef, irq_status = 0xdeadbeef;
+	uint32_t usr_data = 0xdeadbeef, cur_bl = 0xdeadbeef;
+	uint32_t dbg = 0xdeadbeef;
+
+	if (!core || !core->offsets)
+		return;
+
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->cdm_hw_version,
+		&hw_ver);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->rst_cmd, &rst_cmd);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->core_cfg, &core_cfg);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->core_en, &core_en);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->irq_reg[0]->irq_mask,
+		&irq_mask);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->irq_reg[0]->irq_status,
+		&irq_status);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->usr_data, &usr_data);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->current_bl_len,
+		&cur_bl);
+	cam_cdm_read_hw_reg(cdm_hw, core->offsets->cmn_reg->debug_status, &dbg);
+
+	CAM_INFO(CAM_CDM,
+		"%s name=%s idx=%u id=%d state=%d hw_ver=0x%x rst=0x%x core_cfg=0x%x core_en=0x%x irq_mask=0x%x irq_stat=0x%x usr=0x%x cur_bl=0x%x dbg=0x%x rst_cnt=%u",
+		tag, core->name, cdm_hw->soc_info.index, core->id,
+		cdm_hw->hw_state, hw_ver, rst_cmd, core_cfg, core_en,
+		irq_mask, irq_status, usr_data, cur_bl, dbg,
+		core->rst_done_cnt);
+}
+
 int cam_hw_cdm_reset_hw(struct cam_hw_info *cdm_hw, uint32_t handle)
 {
 	struct cam_cdm *cdm_core = NULL;
@@ -1623,6 +1654,7 @@ int cam_hw_cdm_reset_hw(struct cam_hw_info *cdm_hw, uint32_t handle)
 	if (time_left <= 0) {
 		rc = -ETIMEDOUT;
 		CAM_ERR(CAM_CDM, "CDM HW reset Wait failed rc=%d", rc);
+		cam_hw_cdm_dump_state(cdm_hw, "reset-timeout");
 		goto end;
 	}
 
@@ -2005,6 +2037,7 @@ int cam_hw_cdm_deinit(void *hw_priv,
 	if (time_left <= 0) {
 		rc = -ETIMEDOUT;
 		CAM_ERR(CAM_CDM, "CDM HW reset Wait failed rc=%d", rc);
+		cam_hw_cdm_dump_state(cdm_hw, "deinit-timeout");
 	}
 
 	clear_bit(CAM_CDM_RESET_HW_STATUS, &cdm_core->cdm_status);
@@ -2108,8 +2141,13 @@ int cam_hw_cdm_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, cdm_hw_intf);
 
-	snprintf(cdm_name, sizeof(cdm_name), "%s%d",
-		cdm_hw->soc_info.label_name, cdm_hw->soc_info.index);
+	if (of_machine_is_compatible("qcom,lahaina") ||
+	    of_machine_is_compatible("qcom,lahainap"))
+		snprintf(cdm_name, sizeof(cdm_name), "%s",
+			cdm_hw->soc_info.label_name);
+	else
+		snprintf(cdm_name, sizeof(cdm_name), "%s%d",
+			cdm_hw->soc_info.label_name, cdm_hw->soc_info.index);
 
 	rc = cam_smmu_get_handle(cdm_name, &cdm_core->iommu_hdl.non_secure);
 	if (rc < 0) {

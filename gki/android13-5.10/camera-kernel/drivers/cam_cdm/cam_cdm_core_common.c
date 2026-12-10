@@ -322,6 +322,10 @@ int cam_cdm_stream_ops_internal(void *hw_priv,
 
 	core = (struct cam_cdm *)cdm_hw->core_info;
 	mutex_lock(&cdm_hw->hw_mutex);
+	CAM_INFO(CAM_CDM,
+		"stream %s handle=0x%x cdm=%s id=%d hw_idx=%u open_count=%d",
+		operation ? "on" : "off", *handle, core->name, core->id,
+		cdm_hw->soc_info.index, cdm_hw->open_count);
 	client_idx = CAM_CDM_GET_CLIENT_IDX(*handle);
 	client = core->clients[client_idx];
 	if (!client) {
