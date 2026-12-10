@@ -15,7 +15,7 @@
 #include "cam_compat.h"
 #include "cam_req_mgr_workq.h"
 
-#ifdef CONFIG_MSM_GLOBAL_SYNX
+#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
 #include <synx_api.h>
 #endif
 struct sync_device *sync_dev;
@@ -110,8 +110,9 @@ int cam_sync_register_callback(sync_callback cb_func,
 	}
 
 	/* Trigger callback if sync object is already in SIGNALED state */
-	if ((row->state == CAM_SYNC_STATE_SIGNALED_SUCCESS ||
-		row->state == CAM_SYNC_STATE_SIGNALED_ERROR) &&
+	if (((row->state == CAM_SYNC_STATE_SIGNALED_SUCCESS) ||
+		(row->state == CAM_SYNC_STATE_SIGNALED_ERROR) ||
+		(row->state == CAM_SYNC_STATE_SIGNALED_CANCEL)) &&
 		(!row->remaining)) {
 		if (trigger_cb_without_switch) {
 			CAM_DBG(CAM_SYNC, "Invoke callback for sync object:%d",
@@ -184,7 +185,7 @@ int cam_sync_deregister_callback(sync_callback cb_func,
 	return found ? 0 : -ENOENT;
 }
 
-int cam_sync_signal(int32_t sync_obj, uint32_t status)
+int cam_sync_signal(int32_t sync_obj, uint32_t status, uint32_t event_cause)
 {
 	struct sync_table_row *row = NULL;
 	struct sync_table_row *parent_row = NULL;
@@ -223,12 +224,13 @@ int cam_sync_signal(int32_t sync_obj, uint32_t status)
 		return -EALREADY;
 	}
 
-	if (status != CAM_SYNC_STATE_SIGNALED_SUCCESS &&
-		status != CAM_SYNC_STATE_SIGNALED_ERROR) {
+	if ((status != CAM_SYNC_STATE_SIGNALED_SUCCESS) &&
+		(status != CAM_SYNC_STATE_SIGNALED_ERROR) &&
+		(status != CAM_SYNC_STATE_SIGNALED_CANCEL)) {
 		spin_unlock_bh(&sync_dev->row_spinlocks[sync_obj]);
 		CAM_ERR(CAM_SYNC,
-			"Error: signaling with undefined status = %d",
-			status);
+			"Error: signaling with undefined status = %d event reason = %u",
+			status, event_cause);
 		return -EINVAL;
 	}
 
@@ -238,7 +240,7 @@ int cam_sync_signal(int32_t sync_obj, uint32_t status)
 	}
 
 	row->state = status;
-	cam_sync_util_dispatch_signaled_cb(sync_obj, status);
+	cam_sync_util_dispatch_signaled_cb(sync_obj, status, event_cause);
 
 	/* copy parent list to local and release child lock */
 	INIT_LIST_HEAD(&parents_list);
@@ -274,7 +276,8 @@ int cam_sync_signal(int32_t sync_obj, uint32_t status)
 
 		if (!parent_row->remaining)
 			cam_sync_util_dispatch_signaled_cb(
-				parent_info->sync_id, parent_row->state);
+				parent_info->sync_id, parent_row->state,
+				event_cause);
 
 		spin_unlock_bh(&sync_dev->row_spinlocks[parent_info->sync_id]);
 		list_del_init(&parent_info->list);
@@ -440,6 +443,7 @@ int cam_sync_wait(int32_t sync_obj, uint64_t timeout_ms)
 		case CAM_SYNC_STATE_INVALID:
 		case CAM_SYNC_STATE_ACTIVE:
 		case CAM_SYNC_STATE_SIGNALED_ERROR:
+		case CAM_SYNC_STATE_SIGNALED_CANCEL:
 			CAM_ERR(CAM_SYNC,
 				"Error: Wait on invalid state = %d, obj = %d",
 				row->state, sync_obj);
@@ -513,7 +517,8 @@ static int cam_sync_handle_signal(struct cam_private_ioctl_arg *k_ioctl)
 	}
 
 	return cam_sync_signal(sync_signal.sync_obj,
-		sync_signal.sync_state);
+		sync_signal.sync_state,
+		CAM_SYNC_COMMON_SYNC_SIGNAL_EVENT);
 }
 
 static int cam_sync_handle_merge(struct cam_private_ioctl_arg *k_ioctl)
@@ -655,14 +660,16 @@ static int cam_sync_handle_register_user_payload(
 		return -EINVAL;
 	}
 
-	if (row->state == CAM_SYNC_STATE_SIGNALED_SUCCESS ||
-		row->state == CAM_SYNC_STATE_SIGNALED_ERROR) {
+	if ((row->state == CAM_SYNC_STATE_SIGNALED_SUCCESS) ||
+		(row->state == CAM_SYNC_STATE_SIGNALED_ERROR) ||
+		(row->state == CAM_SYNC_STATE_SIGNALED_CANCEL)) {
 
 		cam_sync_util_send_v4l2_event(CAM_SYNC_V4L_EVENT_ID_CB_TRIG,
 			sync_obj,
 			row->state,
 			user_payload_kernel->payload_data,
-			CAM_SYNC_USER_PAYLOAD_SIZE * sizeof(__u64));
+			CAM_SYNC_USER_PAYLOAD_SIZE * sizeof(__u64),
+			CAM_SYNC_COMMON_REG_PAYLOAD_EVENT);
 
 		spin_unlock_bh(&sync_dev->row_spinlocks[sync_obj]);
 		kfree(user_payload_kernel);
@@ -867,7 +874,8 @@ static int cam_sync_close(struct file *filep)
 			 */
 			if (row->state == CAM_SYNC_STATE_ACTIVE) {
 				rc = cam_sync_signal(i,
-					CAM_SYNC_STATE_SIGNALED_ERROR);
+					CAM_SYNC_STATE_SIGNALED_ERROR,
+					CAM_SYNC_COMMON_RELEASE_EVENT);
 				if (rc < 0)
 					CAM_ERR(CAM_SYNC,
 					  "Cleanup signal fail idx:%d\n",
@@ -910,11 +918,23 @@ static int cam_sync_close(struct file *filep)
 static void cam_sync_event_queue_notify_error(const struct v4l2_event *old,
 	struct v4l2_event *new)
 {
-	struct cam_sync_ev_header *ev_header;
+	if (sync_dev->version == CAM_SYNC_V4L_EVENT_V2) {
+		struct cam_sync_ev_header_v2 *ev_header;
 
-	ev_header = CAM_SYNC_GET_HEADER_PTR((*old));
-	CAM_ERR(CAM_CRM, "Failed to notify event id %d fence %d statue %d",
-		old->id, ev_header->sync_obj, ev_header->status);
+		ev_header = CAM_SYNC_GET_HEADER_PTR_V2((*old));
+		CAM_ERR(CAM_CRM,
+			"Failed to notify event id %d fence %d statue %d reason %u %u %u %u",
+			old->id, ev_header->sync_obj, ev_header->status,
+			ev_header->evt_param[0], ev_header->evt_param[1],
+			ev_header->evt_param[2], ev_header->evt_param[3]);
+	} else {
+		struct cam_sync_ev_header *ev_header;
+
+		ev_header = CAM_SYNC_GET_HEADER_PTR((*old));
+		CAM_ERR(CAM_CRM,
+			"Failed to notify event id %d fence %d statue %d",
+			old->id, ev_header->sync_obj, ev_header->status);
+	}
 }
 
 static struct v4l2_subscribed_event_ops cam_sync_v4l2_ops = {
@@ -924,6 +944,14 @@ static struct v4l2_subscribed_event_ops cam_sync_v4l2_ops = {
 int cam_sync_subscribe_event(struct v4l2_fh *fh,
 		const struct v4l2_event_subscription *sub)
 {
+	if (!((sub->type == CAM_SYNC_V4L_EVENT) ||
+		(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
+		CAM_ERR(CAM_SYNC, "Non supported event type 0x%x", sub->type);
+		return -EINVAL;
+	}
+
+	sync_dev->version = sub->type;
+	CAM_DBG(CAM_SYNC, "Sync event version type 0x%x", sync_dev->version);
 	return v4l2_event_subscribe(fh, sub, CAM_SYNC_MAX_V4L2_EVENTS,
 		&cam_sync_v4l2_ops);
 }
@@ -931,6 +959,12 @@ int cam_sync_subscribe_event(struct v4l2_fh *fh,
 int cam_sync_unsubscribe_event(struct v4l2_fh *fh,
 		const struct v4l2_event_subscription *sub)
 {
+	if (!((sub->type == CAM_SYNC_V4L_EVENT) ||
+		(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
+		CAM_ERR(CAM_SYNC, "Non supported event type 0x%x", sub->type);
+		return -EINVAL;
+	}
+
 	return v4l2_event_unsubscribe(fh, sub);
 }
 
@@ -1035,7 +1069,42 @@ end:
 	return rc;
 }
 
-#ifdef CONFIG_MSM_GLOBAL_SYNX
+#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
+static int cam_synx_sync_signal(int32_t sync_obj, uint32_t synx_status)
+{
+	int rc = 0;
+	uint32_t sync_status = synx_status;
+
+	switch (synx_status) {
+	case SYNX_STATE_ACTIVE:
+		sync_status = CAM_SYNC_STATE_ACTIVE;
+		break;
+	case SYNX_STATE_SIGNALED_SUCCESS:
+		sync_status = CAM_SYNC_STATE_SIGNALED_SUCCESS;
+		break;
+	case SYNX_STATE_SIGNALED_ERROR:
+		sync_status = CAM_SYNC_STATE_SIGNALED_ERROR;
+		break;
+	case 4: /* SYNX_STATE_SIGNALED_CANCEL */
+		sync_status = CAM_SYNC_STATE_SIGNALED_CANCEL;
+		break;
+	default:
+		CAM_ERR(CAM_SYNC, "Invalid synx status %d for obj %d",
+			synx_status, sync_obj);
+		sync_status = CAM_SYNC_STATE_SIGNALED_ERROR;
+		break;
+	}
+
+	rc = cam_sync_signal(sync_obj, sync_status,
+		CAM_SYNC_COMMON_EVENT_SYNX);
+	if (rc)
+		CAM_ERR(CAM_SYNC,
+			"synx signal failed with %d, sync_obj=%d, synx_status=%d, sync_status=%d",
+			rc, sync_obj, synx_status, sync_status);
+
+	return rc;
+}
+
 static void cam_sync_register_synx_bind_ops(void)
 {
 	int rc = 0;
@@ -1046,7 +1115,7 @@ static void cam_sync_register_synx_bind_ops(void)
 	params.ops.register_callback = cam_sync_register_callback;
 	params.ops.deregister_callback = cam_sync_deregister_callback;
 	params.ops.enable_signaling = cam_sync_get_obj_ref;
-	params.ops.signal = cam_sync_signal;
+	params.ops.signal = cam_synx_sync_signal;
 
 	rc = synx_register_ops(&params);
 	if (rc)

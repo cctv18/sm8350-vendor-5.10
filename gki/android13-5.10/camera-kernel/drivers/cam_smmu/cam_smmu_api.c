@@ -3958,6 +3958,7 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 	struct device *ctx = NULL;
 	int i = 0;
 	bool dma_coherent, dma_coherent_hint;
+	const char *label_prop;
 
 	if (!dev) {
 		CAM_ERR(CAM_SMMU, "Error: Invalid device");
@@ -3977,11 +3978,14 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 	cb->is_mul_client =
 		of_property_read_bool(dev->of_node, "multiple-client-devices");
 
+	/* Preserve the Lahaina DT binding; retain the newer binding too. */
+	label_prop = of_find_property(dev->of_node, "cam-smmu-label", NULL) ?
+		"cam-smmu-label" : "label";
 	cb->num_shared_hdl = of_property_count_strings(dev->of_node,
-		"label");
+		label_prop);
 
-	if (cb->num_shared_hdl >
-		CAM_SMMU_SHARED_HDL_MAX) {
+	if (cb->num_shared_hdl <= 0 ||
+		cb->num_shared_hdl > CAM_SMMU_SHARED_HDL_MAX) {
 		CAM_ERR(CAM_CDM, "Invalid count of client names count=%d",
 			cb->num_shared_hdl);
 		rc = -EINVAL;
@@ -3991,7 +3995,7 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 	/* set the name of the context bank */
 	for (i = 0; i < cb->num_shared_hdl; i++)
 		rc = of_property_read_string_index(dev->of_node,
-		"label", i, &cb->name[i]);
+		label_prop, i, &cb->name[i]);
 	if (rc < 0) {
 		CAM_ERR(CAM_SMMU,
 			"Error: failed to read label from sub device");
