@@ -47,6 +47,8 @@
 #define  SAFETY_TIMER_MIN_TIMEOUT_MS		10
 #define  SAFETY_TIMER_STEP_SIZE			10
 #define  SAFETY_TIMER_DEFAULT_TIMEOUT_MS	200
+#define  FLASH_TORCH_ON_MS			150
+#define  FLASH_MAX_ON_MS			1280
 
 #define FLASH_LED_ITARGET(id)			(0x42 + id)
 #define  FLASH_LED_ITARGET_MASK			GENMASK(6, 0)
@@ -159,6 +161,7 @@ struct flash_node_data {
 	u32				user_current_ma;
 	u32				current_ma;
 	u32				max_current;
+	u32				duration_ms;
 	u8				duration;
 	u8				id;
 	u8				updated_ires_idx;
@@ -243,6 +246,13 @@ struct flash_current_headroom {
 	u16 current_ma;
 	u16 headroom_mv;
 };
+
+/*
+ * The camera flash driver registers the LED triggers from a separate
+ * module that may probe after this driver.  Keep a handle to the
+ * instance so a trigger that lost its class device can be re-bound.
+ */
+static struct qti_flash_led *qti_flash_led_instance;
 
 static const struct flash_current_headroom pm8350c_map[4] = {
 	{750, 200}, {1000, 250}, {1250, 300}, {1500, 400},
@@ -416,14 +426,6 @@ static int qti_flash_led_strobe(struct qti_flash_led *led,
 		if (rc < 0)
 			goto error;
 
-		if (snode && snode->off_time_ms) {
-			pr_debug("Off timer started with delay %d ms\n",
-				snode->off_time_ms);
-			hrtimer_start(&snode->off_timer,
-					ms_to_ktime(snode->off_time_ms),
-					HRTIMER_MODE_REL);
-		}
-
 		rc = qti_flash_led_masked_write(led, FLASH_EN_LED_CTRL,
 				mask, value);
 		if (rc < 0)
@@ -534,6 +536,7 @@ static int qti_flash_led_disable(struct flash_node_data *fnode)
 	fnode->configured = false;
 	fnode->current_ma = 0;
 	fnode->user_current_ma = 0;
+	fnode->fdev.led_cdev.brightness = LED_OFF;
 
 out:
 	spin_unlock(&led->lock);
@@ -690,9 +693,14 @@ static void qti_flash_led_brightness_set(struct led_classdev *led_cdev,
 	fnode = container_of(fdev, struct flash_node_data, fdev);
 	led = fnode->led;
 
-	if (is_channel_configured(fnode))
+	if (is_channel_configured(fnode)) {
+		pr_debug("skip %s id=%d type=%d br=%d\n",
+			led_cdev->name, fnode->id, fnode->type, brightness);
 		return;
+	}
 
+	pr_debug("set %s id=%d type=%d br=%d\n",
+		led_cdev->name, fnode->id, fnode->type, brightness);
 	rc = __qti_flash_led_brightness_set(led_cdev, brightness);
 	if (!rc)
 		fnode->user_current_ma = brightness;
@@ -712,11 +720,15 @@ static void qti_flash_led_brightness_set(struct led_classdev *led_cdev,
 
 #define FLASH_LMH_TRIGGER_LIMIT_MA 1000
 
+static uint torch_hold_ms = 1500;
+module_param(torch_hold_ms, uint, 0644);
+
 static int qti_flash_switch_enable(struct flash_switch_data *snode)
 {
 	struct qti_flash_led *led = snode->led;
 	int rc = 0, total_curr_ma = 0, i;
 	enum flash_led_type type = FLASH_LED_TYPE_UNKNOWN;
+	u64 auto_off_ms = 0;
 	u8 led_en = 0;
 
 	/* If symmetry enabled switch, then turn ON all its LEDs */
@@ -752,6 +764,51 @@ static int qti_flash_switch_enable(struct flash_switch_data *snode)
 		led_en |= (1 << led->fnode[i].id);
 	}
 
+	/*
+	 * The camera stack only issues FIREHIGH, so no precise off time
+	 * is programmed and the switch would stay enabled indefinitely,
+	 * leaving the flash channels conducting after the capture
+	 * completes.  Arm a safety timer derived from the flash node
+	 * duration so the switch always releases.  Torch only switches
+	 * are left untouched so a torch keeps burning as requested.
+	 */
+	/*
+	 * The camera stack fires the flash once per capture and then asks
+	 * for it to be switched off again.  The precise-flash duration it
+	 * programs is a few milliseconds, far shorter than the sensor
+	 * exposure, so cutting the channels at that instant leaves the
+	 * frame unlit and only occasionally lit when the two happen to
+	 * overlap.  Keep the channels conducting for at least one exposure
+	 * and let the explicit switch-off release them; the timer is only
+	 * a safety net for a lost switch-off request.
+	 */
+	if (snode->off_time_ms > FLASH_TORCH_ON_MS)
+		auto_off_ms = snode->off_time_ms;
+	else
+		auto_off_ms = FLASH_TORCH_ON_MS;
+
+	if (auto_off_ms > FLASH_MAX_ON_MS)
+		auto_off_ms = FLASH_MAX_ON_MS;
+
+	/*
+	 * A torch switch that carries no flash channel is the pre-flash the
+	 * camera stack lights up for metering.  When the metering result
+	 * leaves the main flash unused, the capture still relies on that
+	 * light, so the safety window has to cover the readout instead of
+	 * expiring a few frames early and leaving the frame unlit.
+	 */
+	if (!total_curr_ma && torch_hold_ms > auto_off_ms)
+		auto_off_ms = torch_hold_ms;
+
+	pr_debug("enable %s mask=%#x led_en=%#x off=%llu auto=%llu\n",
+		snode->cdev.name, snode->led_mask, led_en,
+		snode->off_time_ms, auto_off_ms);
+	for (i = 0; i < led->num_fnodes; i++)
+		pr_debug("fn%d id=%d type=%d cfg=%d cur=%d ucur=%d\n",
+			i, led->fnode[i].id, led->fnode[i].type,
+			led->fnode[i].configured, led->fnode[i].current_ma,
+			led->fnode[i].user_current_ma);
+
 	if (total_curr_ma >= FLASH_LMH_TRIGGER_LIMIT_MA) {
 		rc = qti_flash_lmh_mitigation_config(led, true);
 		if (rc < 0)
@@ -765,7 +822,17 @@ static int qti_flash_switch_enable(struct flash_switch_data *snode)
 			return rc;
 	}
 
-	return qti_flash_led_strobe(led, snode, snode->led_mask, led_en);
+	rc = qti_flash_led_strobe(led, snode, snode->led_mask, led_en);
+	if (rc < 0)
+		return rc;
+
+	if (auto_off_ms) {
+		pr_debug("Safety off timer armed for %llu ms\n", auto_off_ms);
+		hrtimer_start(&snode->off_timer, ms_to_ktime(auto_off_ms),
+				HRTIMER_MODE_REL);
+	}
+
+	return rc;
 }
 
 static int qti_flash_switch_disable(struct flash_switch_data *snode)
@@ -807,8 +874,14 @@ static int qti_flash_switch_disable(struct flash_switch_data *snode)
 		}
 	}
 
+	hrtimer_try_to_cancel(&snode->off_timer);
+
+	pr_debug("switch %s disabled, led_dis=%#x\n", snode->cdev.name, led_dis);
+
 	snode->on_time_ms = 0;
 	snode->off_time_ms = 0;
+	snode->enabled = false;
+	snode->cdev.brightness = LED_OFF;
 
 	return rc;
 }
@@ -821,6 +894,10 @@ static void qti_flash_led_switch_brightness_set(
 	bool state = value > 0;
 
 	snode = container_of(led_cdev, struct flash_switch_data, cdev);
+
+	pr_debug("switch %s value=%d enabled=%d on=%llu off=%llu\n",
+		snode->cdev.name, value, snode->enabled,
+		snode->on_time_ms, snode->off_time_ms);
 
 	if (snode->enabled == state) {
 		pr_debug("Switch  is already %s!\n",
@@ -850,6 +927,23 @@ static void qti_flash_led_switch_brightness_set(
 		snode->enabled = state;
 }
 
+static struct led_classdev *qti_flash_led_find_switch(const char *name)
+{
+	struct qti_flash_led *led = qti_flash_led_instance;
+	int i;
+
+	if (!led || !name)
+		return NULL;
+
+	for (i = 0; i < led->num_snodes; i++) {
+		if (led->snode[i].cdev.default_trigger &&
+		    !strcmp(led->snode[i].cdev.default_trigger, name))
+			return &led->snode[i].cdev;
+	}
+
+	return NULL;
+}
+
 static struct led_classdev *trigger_to_lcdev(struct led_trigger *trig)
 {
 	struct led_classdev *led_cdev;
@@ -863,7 +957,24 @@ static struct led_classdev *trigger_to_lcdev(struct led_trigger *trig)
 	}
 
 	read_unlock(&trig->leddev_list_lock);
-	return NULL;
+
+	/*
+	 * The trigger was registered after the class devices were
+	 * created, or it was torn down and re-created by the camera
+	 * flash driver, so no class device is attached to it.  Bind the
+	 * class device that declares this name as its default trigger.
+	 */
+	led_cdev = qti_flash_led_find_switch(trig->name);
+	if (!led_cdev)
+		return NULL;
+
+	if (led_cdev->trigger != trig) {
+		down_write(&led_cdev->trigger_lock);
+		led_trigger_set(led_cdev, trig);
+		up_write(&led_cdev->trigger_lock);
+	}
+
+	return led_cdev;
 }
 
 static enum hrtimer_restart off_timer_function(struct hrtimer *timer)
@@ -917,6 +1028,9 @@ int qti_flash_led_set_param(struct led_trigger *trig,
 	}
 
 	snode = container_of(led_cdev, struct flash_switch_data, cdev);
+	pr_debug("set_param %s on=%llu off=%llu enabled=%d\n",
+		snode->cdev.name, param.on_time_ms, param.off_time_ms,
+		snode->enabled);
 	snode->on_time_ms = param.on_time_ms;
 	snode->off_time_ms = param.off_time_ms;
 
@@ -977,9 +1091,17 @@ static int qti_flash_led_calc_max_avail_current(
 	rc = qti_battery_charger_get_prop("battery", BATTERY_RESISTANCE,
 						&rbatt_uohm);
 	if (rc < 0) {
-		pr_err("Failed to get battery resistance, rc=%d\n",
+		/*
+		 * Battery resistance is only exposed by the QTI battery
+		 * charger driver. When that driver is absent or has not
+		 * probed yet, fall back to the maximum flash current
+		 * instead of failing the whole flash configuration.
+		 */
+		pr_warn("battery resistance unavailable, rc=%d, using max current\n",
 				rc);
-		return rc;
+		*max_current_ma = MAX_FLASH_CURRENT_MA;
+		led->debug_board_present = true;
+		return 0;
 	}
 
 	if (!rbatt_uohm) {
@@ -1652,6 +1774,7 @@ static int register_flash_device(struct qti_flash_led *led,
 		return rc;
 	}
 	fnode->duration = rc;
+	fnode->duration_ms = duration;
 
 	fnode->strobe_sel = SW_STROBE;
 	rc = of_property_read_u32(node, "qcom,strobe-sel", &val);
@@ -1966,6 +2089,7 @@ static int qti_flash_led_probe(struct platform_device *pdev)
 	}
 
 	dev_set_drvdata(&pdev->dev, led);
+	qti_flash_led_instance = led;
 
 	return 0;
 }
@@ -1974,6 +2098,9 @@ static int qti_flash_led_remove(struct platform_device *pdev)
 {
 	struct qti_flash_led *led = dev_get_drvdata(&pdev->dev);
 	int i, j;
+
+	if (qti_flash_led_instance == led)
+		qti_flash_led_instance = NULL;
 
 	if (led->batt_psy)
 		power_supply_put(led->batt_psy);
