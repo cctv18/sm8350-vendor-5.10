@@ -535,12 +535,16 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 		break;
 	case CAM_ICP_A5_CMD_UBWC_CFG: {
 		struct a5_ubwc_cfg_ext *ubwc_cfg_ext = NULL;
+		uint32_t disable_ubwc_comp = 0;
 
 		a5_soc = soc_info->soc_private;
 		if (!a5_soc) {
 			CAM_ERR(CAM_ICP, "A5 private soc info is NULL");
 			return -EINVAL;
 		}
+
+		if (cmd_args && arg_size >= sizeof(disable_ubwc_comp))
+			disable_ubwc_comp = *((uint32_t *)cmd_args);
 
 		if (a5_soc->ubwc_config_ext) {
 			/* Invoke kernel API to determine DDR type */
@@ -558,10 +562,31 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 				ubwc_cfg_ext->ubwc_bps_fetch_cfg[index];
 			ubwc_bps_cfg[1] =
 				ubwc_cfg_ext->ubwc_bps_write_cfg[index];
+			if (disable_ubwc_comp) {
+				ubwc_ipe_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
+				ubwc_bps_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
+			}
+			CAM_INFO(CAM_ICP,
+				"UBWC cfg ext ddr_type:%u index:%u ipe:[0x%x,0x%x] bps:[0x%x,0x%x] disable_comp:%u",
+				ddr_type, index, ubwc_ipe_cfg[0], ubwc_ipe_cfg[1],
+				ubwc_bps_cfg[0], ubwc_bps_cfg[1],
+				disable_ubwc_comp);
 			rc = hfi_cmd_ubwc_config_ext(&ubwc_ipe_cfg[0],
 					&ubwc_bps_cfg[0]);
 		} else {
-			rc = hfi_cmd_ubwc_config(a5_soc->uconfig.ubwc_cfg);
+			uint32_t ubwc_cfg[ICP_UBWC_MAX];
+
+			memcpy(ubwc_cfg, a5_soc->uconfig.ubwc_cfg,
+				sizeof(ubwc_cfg));
+			if (disable_ubwc_comp)
+				ubwc_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
+			CAM_INFO(CAM_ICP,
+				"UBWC cfg legacy [0x%x,0x%x]->[0x%x,0x%x] disable_comp:%u",
+				a5_soc->uconfig.ubwc_cfg[0],
+				a5_soc->uconfig.ubwc_cfg[1],
+				ubwc_cfg[0], ubwc_cfg[1],
+				disable_ubwc_comp);
+			rc = hfi_cmd_ubwc_config(ubwc_cfg);
 		}
 
 		break;

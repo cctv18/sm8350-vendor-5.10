@@ -263,6 +263,15 @@ struct cam_icp_hw_ctx_data {
 	uint32_t watch_dog_reset_counter;
 	struct cam_icp_acquire_dev_info icp_dev_io_info;
 	uint64_t last_flush_req;
+	uint64_t dbg_dump_req;
+	uint32_t dbg_dump_handle[2];
+	uint32_t dbg_dump_off[2];
+	uint32_t dbg_dump_stride;
+	uint32_t dbg_dump_slice;
+	uint32_t dbg_dump_w;
+	uint32_t dbg_dump_h;
+	uint32_t dbg_dump_fmt;
+	bool dbg_dump_valid;
 };
 
 /**

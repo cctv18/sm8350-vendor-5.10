@@ -356,6 +356,24 @@ int cam_jpeg_enc_start_hw(void *data,
 	}
 	spin_unlock_irqrestore(&jpeg_enc_dev->hw_lock, flags);
 
+	CAM_INFO(CAM_JPEG,
+		"ENCREG ver:%08x fe:%08x yp:%08x yo:%08x up:%08x uo:%08x ys:%08x yst:%08x us:%08x ust:%08x ei:%08x cH0:%08x cH1:%08x cV0:%08x cV1:%08x",
+		cam_io_r_mb(mem_base + 0x00),
+		cam_io_r_mb(mem_base + 0x24),
+		cam_io_r_mb(mem_base + 0x38),
+		cam_io_r_mb(mem_base + 0x3c),
+		cam_io_r_mb(mem_base + 0x44),
+		cam_io_r_mb(mem_base + 0x48),
+		cam_io_r_mb(mem_base + 0x60),
+		cam_io_r_mb(mem_base + 0x64),
+		cam_io_r_mb(mem_base + 0x68),
+		cam_io_r_mb(mem_base + 0x6c),
+		cam_io_r_mb(mem_base + 0x140),
+		cam_io_r_mb(mem_base + 0x2ec),
+		cam_io_r_mb(mem_base + 0x2f0),
+		cam_io_r_mb(mem_base + 0x2f8),
+		cam_io_r_mb(mem_base + 0x2fc));
+
 	cam_io_w_mb(hw_info->reg_val.hw_cmd_start,
 		mem_base + hw_info->reg_offset.hw_cmd);
 

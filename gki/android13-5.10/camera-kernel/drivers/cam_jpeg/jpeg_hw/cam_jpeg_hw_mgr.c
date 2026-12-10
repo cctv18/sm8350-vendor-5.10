@@ -21,8 +21,12 @@
 #include "cam_hw_mgr_intf.h"
 #include "cam_jpeg_hw_mgr_intf.h"
 #include "cam_jpeg_hw_mgr.h"
+#include "cam_mem_mgr_api.h"
 #include "cam_smmu_api.h"
 #include "cam_mem_mgr.h"
+
+static bool dump_io_cfg = true;
+module_param(dump_io_cfg, bool, 0644);
 #include "cam_req_mgr_workq.h"
 #include "cam_mem_mgr.h"
 #include "cam_cdm_intf_api.h"
@@ -768,6 +772,89 @@ static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
 		(void *)packet, (void *)io_cfg_ptr,
 		sizeof(struct cam_buf_io_cfg));
 	prepare_args->pf_data->packet = packet;
+
+	if (dump_io_cfg) {
+		for (i = 0; i < packet->num_io_configs; i++)
+			CAM_INFO_RATE_LIMIT(CAM_JPEG,
+				"io_cfg[%d] dir:%u res:%u fmt:%u fence:%u h0:0x%x off0:%u h1:0x%x off1:%u st0:%u sh0:%u w0:%u hh0:%u",
+				i, io_cfg_ptr[i].direction,
+				io_cfg_ptr[i].resource_type,
+				io_cfg_ptr[i].format, io_cfg_ptr[i].fence,
+				io_cfg_ptr[i].mem_handle[0],
+				io_cfg_ptr[i].offsets[0],
+				io_cfg_ptr[i].mem_handle[1],
+				io_cfg_ptr[i].offsets[1],
+				io_cfg_ptr[i].planes[0].plane_stride,
+				io_cfg_ptr[i].planes[0].slice_height,
+				io_cfg_ptr[i].planes[0].width,
+				io_cfg_ptr[i].planes[0].height);
+	}
+
+	if (dump_io_cfg) {
+
+		{
+			for (i = 0; i < packet->num_io_configs; i++) {
+				if (io_cfg_ptr[i].direction != CAM_BUF_INPUT)
+					continue;
+				if (io_cfg_ptr[i].planes[0].width < 1000)
+					continue;
+				CAM_INFO_RATE_LIMIT(CAM_JPEG,
+					"GEOM req:%llu res:%u fmt:%u mh0:%x off0:%u mh1:%x off1:%u w:%u h:%u st:%u sh:%u mw:%u mh:%u ms:%u mz:%u mo:%u",
+					packet->header.request_id,
+					io_cfg_ptr[i].resource_type,
+					io_cfg_ptr[i].format,
+					io_cfg_ptr[i].mem_handle[0],
+					io_cfg_ptr[i].offsets[0],
+					io_cfg_ptr[i].mem_handle[1],
+					io_cfg_ptr[i].offsets[1],
+					io_cfg_ptr[i].planes[0].width,
+					io_cfg_ptr[i].planes[0].height,
+					io_cfg_ptr[i].planes[0].plane_stride,
+					io_cfg_ptr[i].planes[0].slice_height,
+					io_cfg_ptr[i].planes[1].width,
+					io_cfg_ptr[i].planes[1].height,
+					io_cfg_ptr[i].planes[1].plane_stride,
+					io_cfg_ptr[i].planes[1].slice_height,
+					io_cfg_ptr[i].planes[1].meta_stride);
+				{
+					size_t l0 = 0, l1 = 0;
+					dma_addr_t iova0 = 0, iova1 = 0;
+					size_t sz0 = 0, sz1 = 0;
+
+					cam_mem_get_io_buf(
+						io_cfg_ptr[i].mem_handle[0],
+						hw_mgr->iommu_hdl,
+						&iova0, &sz0);
+					if (io_cfg_ptr[i].mem_handle[1])
+						cam_mem_get_io_buf(
+							io_cfg_ptr[i].mem_handle[1],
+							hw_mgr->iommu_hdl,
+							&iova1, &sz1);
+					CAM_INFO_RATE_LIMIT(CAM_JPEG,
+						"IOVA h0:%x y:%llx sz0:%zu h1:%x u:%llx sz1:%zu",
+						io_cfg_ptr[i].mem_handle[0],
+						(unsigned long long)(iova0 +
+							io_cfg_ptr[i].offsets[0]),
+						sz0,
+						io_cfg_ptr[i].mem_handle[1],
+						(unsigned long long)(iova1 +
+							io_cfg_ptr[i].offsets[1]),
+						sz1);
+
+					cam_mem_mgr_get_buf_len(
+						io_cfg_ptr[i].mem_handle[0], &l0);
+					if (io_cfg_ptr[i].mem_handle[1])
+						cam_mem_mgr_get_buf_len(
+							io_cfg_ptr[i].mem_handle[1],
+							&l1);
+					CAM_INFO_RATE_LIMIT(CAM_JPEG,
+						"BUFLEN h0:%x len0:%zu h1:%x len1:%zu",
+						io_cfg_ptr[i].mem_handle[0], l0,
+						io_cfg_ptr[i].mem_handle[1], l1);
+				}
+			}
+		}
+	}
 
 	prepare_args->num_out_map_entries = 0;
 

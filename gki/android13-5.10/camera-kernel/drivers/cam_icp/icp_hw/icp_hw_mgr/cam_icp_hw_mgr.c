@@ -5,6 +5,7 @@
  */
 
 #include <linux/uaccess.h>
+#include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/of.h>
 #include <linux/io.h>
@@ -32,6 +33,7 @@
 #include "cam_ipe_hw_intf.h"
 #include "cam_smmu_api.h"
 #include "cam_mem_mgr.h"
+#include "cam_mem_mgr_api.h"
 #include "hfi_intf.h"
 #include "hfi_reg.h"
 #include "hfi_session_defs.h"
@@ -104,6 +106,11 @@ static const char *cam_icp_dev_type_to_name(
 	}
 }
 
+
+
+static bool dbg_ubwc_comp_off = false;
+module_param(dbg_ubwc_comp_off, bool, 0644);
+
 static int cam_icp_send_ubwc_cfg(struct cam_icp_hw_mgr *hw_mgr)
 {
 	struct cam_hw_intf *a5_dev_intf = NULL;
@@ -115,9 +122,14 @@ static int cam_icp_send_ubwc_cfg(struct cam_icp_hw_mgr *hw_mgr)
 		return -EINVAL;
 	}
 
-	rc = a5_dev_intf->hw_ops.process_cmd(
-		a5_dev_intf->hw_priv,
-		CAM_ICP_A5_CMD_UBWC_CFG, NULL, 0);
+	{
+		uint32_t disable_ubwc_comp = dbg_ubwc_comp_off ? 1 : 0;
+
+		rc = a5_dev_intf->hw_ops.process_cmd(
+			a5_dev_intf->hw_priv,
+			CAM_ICP_A5_CMD_UBWC_CFG, &disable_ubwc_comp,
+			sizeof(disable_ubwc_comp));
+	}
 	if (rc)
 		CAM_ERR(CAM_ICP, "CAM_ICP_A5_CMD_UBWC_CFG is failed");
 
@@ -560,12 +572,16 @@ static int32_t cam_icp_ctx_timer(void *priv, void *data)
 					CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 			}
 
-			if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
-				CAM_WARN(CAM_PERF,
-					"Invalid path %d, start offset=%d, max=%d",
+			if ((path_index < 0) ||
+				(path_index >= CAM_ICP_MAX_PER_PATH_VOTES)) {
+				CAM_WARN_RATE_LIMIT(CAM_PERF,
+					"Drop stale path i %d type %d transac %d idx %d max %d",
+					i,
 					ctx_data->clk_info.axi_path[i]
 					.path_data_type,
-					CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+					ctx_data->clk_info.axi_path[i]
+					.transac_type,
+					path_index,
 					CAM_ICP_MAX_PER_PATH_VOTES);
 				continue;
 			}
@@ -1044,6 +1060,28 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 	bool update_required = true;
 
 	/*
+	 * The per path vote arrays hold CAM_ICP_MAX_PER_PATH_VOTES entries. The
+	 * kernel is built with UBSAN bounds traps, so a stale or malformed
+	 * request that carries more paths than that must be clamped instead of
+	 * walking past the end of the array.
+	 */
+	if (clk_info->num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
+		CAM_ERR(CAM_PERF,
+			"Invalid num_paths %u for ctx %u, clamping to %u",
+			clk_info->num_paths, ctx_data->ctx_id,
+			CAM_ICP_MAX_PER_PATH_VOTES);
+		clk_info->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+	}
+
+	if (ctx_data->clk_info.num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
+		CAM_ERR(CAM_PERF,
+			"Invalid cached num_paths %u for ctx %u, clamping to %u",
+			ctx_data->clk_info.num_paths, ctx_data->ctx_id,
+			CAM_ICP_MAX_PER_PATH_VOTES);
+		ctx_data->clk_info.num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+	}
+
+	/*
 	 * If current request bandwidth is different from previous frames, then
 	 * recalculate bandwidth of all contexts of same hardware and update
 	 * voting of bandwidth
@@ -1104,11 +1142,14 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 				CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 		}
 
-		if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
-			CAM_WARN(CAM_PERF,
-				"Invalid path %d, start offset=%d, max=%d",
+		if ((path_index < 0) ||
+			(path_index >= CAM_ICP_MAX_PER_PATH_VOTES)) {
+			CAM_WARN_RATE_LIMIT(CAM_PERF,
+				"Drop stale path i %d type %d transac %d idx %d max %d",
+				i,
 				ctx_data->clk_info.axi_path[i].path_data_type,
-				CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+				ctx_data->clk_info.axi_path[i].transac_type,
+				path_index,
 				CAM_ICP_MAX_PER_PATH_VOTES);
 			continue;
 		}
@@ -1148,11 +1189,14 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 				CAM_AXI_PATH_DATA_IPE_START_OFFSET;
 		}
 
-		if (path_index >= CAM_ICP_MAX_PER_PATH_VOTES) {
-			CAM_WARN(CAM_PERF,
-				"Invalid path %d, start offset=%d, max=%d",
+		if ((path_index < 0) ||
+			(path_index >= CAM_ICP_MAX_PER_PATH_VOTES)) {
+			CAM_WARN_RATE_LIMIT(CAM_PERF,
+				"Drop stale path i %d type %d transac %d idx %d max %d",
+				i,
 				ctx_data->clk_info.axi_path[i].path_data_type,
-				CAM_AXI_PATH_DATA_IPE_START_OFFSET,
+				ctx_data->clk_info.axi_path[i].transac_type,
+				path_index,
 				CAM_ICP_MAX_PER_PATH_VOTES);
 			continue;
 		}
@@ -1347,6 +1391,14 @@ static bool cam_icp_check_bw_update(struct cam_icp_hw_mgr *hw_mgr,
 		bw_updated = cam_icp_update_bw_v2(hw_mgr, ctx_data,
 			hw_mgr_clk_info, clk_info_v2, busy);
 
+		if (hw_mgr_clk_info->num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
+			CAM_ERR_RATE_LIMIT(CAM_PERF,
+				"Invalid consolidated num_paths %u, clamping to %u",
+				hw_mgr_clk_info->num_paths,
+				CAM_ICP_MAX_PER_PATH_VOTES);
+			hw_mgr_clk_info->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+		}
+
 		for (i = 0; i < hw_mgr_clk_info->num_paths; i++) {
 			CAM_DBG(CAM_PERF,
 				"Final path_type: %s, transac_type: %s, camnoc_bw = %lld mnoc_ab_bw = %lld, mnoc_ib_bw = %lld, device: %s",
@@ -1502,6 +1554,20 @@ static int cam_icp_update_cpas_vote(struct cam_icp_hw_mgr *hw_mgr,
 		clk_update.axi_vote.axi_path[0].ddr_ab_bw = temp;
 		clk_update.axi_vote.axi_path[0].ddr_ib_bw = temp;
 	} else {
+		/*
+		 * clk_info->axi_path holds CAM_ICP_MAX_PER_PATH_VOTES entries and
+		 * clk_update.axi_vote.axi_path holds CAM_CPAS_MAX_PATHS_PER_CLIENT
+		 * entries, so the cached count has to be bounded before it is
+		 * used as the length of the per path copies below.
+		 */
+		if (clk_info->num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
+			CAM_ERR_RATE_LIMIT(CAM_PERF,
+				"Invalid cpas num_paths %u, clamping to %u",
+				clk_info->num_paths,
+				CAM_ICP_MAX_PER_PATH_VOTES);
+			clk_info->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+		}
+
 		clk_update.axi_vote.num_paths = clk_info->num_paths;
 		memcpy(&clk_update.axi_vote.axi_path[0],
 			&clk_info->axi_path[0],
@@ -4385,6 +4451,11 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 			return -EINVAL;
 		}
 
+		if (index >= CAM_FRAME_CMD_MAX) {
+			CAM_ERR(CAM_ICP, "Invalid frame index %u", index);
+			return -EINVAL;
+		}
+
 		clk_info = &ctx_data->hfi_frame_process.clk_info[index];
 
 		soc_req = (struct cam_icp_clk_bw_request *)blob_data;
@@ -4415,10 +4486,20 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		}
 
 		soc_req_v2 = (struct cam_icp_clk_bw_request_v2 *)blob_data;
+
+		/*
+		 * The per path vote array of the cached request holds
+		 * CAM_ICP_MAX_PER_PATH_VOTES entries. A user space client that
+		 * was built against an older kernel may describe more AXI paths
+		 * than that; keep the request usable by dropping the surplus
+		 * paths instead of failing the whole stream settings command.
+		 */
 		if (soc_req_v2->num_paths > CAM_ICP_MAX_PER_PATH_VOTES) {
-			CAM_ERR(CAM_PERF, "Invalid num paths: %d",
-				soc_req_v2->num_paths);
-			return -EINVAL;
+			CAM_ERR(CAM_PERF,
+				"Invalid num paths: %d, clamping to %d",
+				soc_req_v2->num_paths,
+				CAM_ICP_MAX_PER_PATH_VOTES);
+			soc_req_v2->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
 		}
 
 		/* Check for integer overflow */
@@ -4442,6 +4523,11 @@ static int cam_icp_packet_generic_blob_handler(void *user_data,
 		if (blob_size < clk_update_size) {
 			CAM_ERR(CAM_ICP, "Invalid blob size: %u",
 				blob_size);
+			return -EINVAL;
+		}
+
+		if (index >= CAM_FRAME_CMD_MAX) {
+			CAM_ERR(CAM_ICP, "Invalid frame index %u", index);
 			return -EINVAL;
 		}
 
@@ -4588,6 +4674,7 @@ static int cam_icp_mgr_process_cfg_io_cmd(
 	ioconfig_cmd->num_fw_handles = 1;
 	ioconfig_cmd->fw_handles[0] = ctx_data->fw_handle;
 	ioconfig_cmd->payload.indirect = io_config;
+
 	ioconfig_cmd->user_data1 = PTR_TO_U64(ctx_data);
 	ioconfig_cmd->user_data2 = request_id;
 
@@ -5997,7 +6084,9 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 			NULL);
 	cam_cpas_get_cpas_hw_version(&camera_hw_version);
 
-	if (camera_hw_version == CAM_CPAS_TITAN_480_V100) {
+	if ((camera_hw_version == CAM_CPAS_TITAN_480_V100) ||
+		(camera_hw_version == CAM_CPAS_TITAN_580_V100) ||
+		(camera_hw_version == CAM_CPAS_TITAN_570_V200)) {
 		if (cam_caps & CPAS_TITAN_480_IPE0_BIT)
 			icp_hw_mgr.ipe0_enable = true;
 		if (cam_caps & CPAS_BPS_BIT)
