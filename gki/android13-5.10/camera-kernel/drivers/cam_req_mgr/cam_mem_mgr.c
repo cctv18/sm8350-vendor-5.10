@@ -9,6 +9,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/dma-buf.h>
+#include <linux/fs.h>
 #include <linux/debugfs.h>
 #include <linux/version.h>
 #if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
@@ -306,6 +307,107 @@ int cam_mem_get_cpu_buf(int32_t buf_handle, uintptr_t *vaddr_ptr, size_t *len)
 }
 EXPORT_SYMBOL(cam_mem_get_cpu_buf);
 
+int cam_mem_mgr_get_buf_len(int32_t buf_handle, size_t *len)
+{
+	int idx;
+
+	if (!len || !buf_handle)
+		return -EINVAL;
+
+	if (!atomic_read(&cam_mem_mgr_state)) {
+		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
+		return -EINVAL;
+	}
+
+	idx = CAM_MEM_MGR_GET_HDL_IDX(buf_handle);
+	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0)
+		return -EINVAL;
+
+	mutex_lock(&tbl.bufq[idx].q_lock);
+	if (!tbl.bufq[idx].active ||
+		(buf_handle != tbl.bufq[idx].buf_handle)) {
+		mutex_unlock(&tbl.bufq[idx].q_lock);
+		return -EINVAL;
+	}
+	*len = tbl.bufq[idx].len;
+	mutex_unlock(&tbl.bufq[idx].q_lock);
+
+	return 0;
+}
+EXPORT_SYMBOL(cam_mem_mgr_get_buf_len);
+int cam_mem_mgr_dump_buf(int32_t buf_handle, uint32_t offset,
+	uint32_t want, const char *path, const char *hdr)
+{
+	struct dma_buf *dmabuf = NULL;
+	struct file *fp;
+	uintptr_t vaddr = 0;
+	loff_t pos = 0;
+	ssize_t w = 0;
+	size_t len = 0;
+	uint32_t n;
+	int idx, rc = 0;
+
+	if (!buf_handle || !path)
+		return -EINVAL;
+
+	idx = CAM_MEM_MGR_GET_HDL_IDX(buf_handle);
+	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0)
+		return -EINVAL;
+
+	mutex_lock(&tbl.bufq[idx].q_lock);
+	if (!tbl.bufq[idx].active ||
+		(buf_handle != tbl.bufq[idx].buf_handle) ||
+		!tbl.bufq[idx].dma_buf) {
+		mutex_unlock(&tbl.bufq[idx].q_lock);
+		CAM_ERR(CAM_MEM, "dump: bad handle 0x%x", buf_handle);
+		return -EINVAL;
+	}
+	dmabuf = tbl.bufq[idx].dma_buf;
+	get_dma_buf(dmabuf);
+	len = tbl.bufq[idx].len;
+	mutex_unlock(&tbl.bufq[idx].q_lock);
+
+	if (offset >= len) {
+		CAM_ERR(CAM_MEM, "dump: off %u >= len %zu", offset, len);
+		rc = -EINVAL;
+		goto put_buf;
+	}
+	n = len - offset;
+	if (n > want)
+		n = want;
+
+	rc = cam_mem_util_map_cpu_va(dmabuf, &vaddr, &len);
+	if (rc || !vaddr) {
+		CAM_ERR(CAM_MEM, "dump: vmap failed rc=%d", rc);
+		rc = -EINVAL;
+		goto put_buf;
+	}
+
+	fp = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (IS_ERR(fp)) {
+		CAM_ERR(CAM_MEM, "dump: open %s failed %ld", path,
+			PTR_ERR(fp));
+		rc = -EINVAL;
+		goto unmap;
+	}
+	if (hdr && hdr[0]) {
+		w = kernel_write(fp, hdr, strlen(hdr), &pos);
+		if (w < 0)
+			CAM_ERR(CAM_MEM, "dump: hdr write %zd", w);
+	}
+	w = kernel_write(fp, (void *)(vaddr + offset), n, &pos);
+	filp_close(fp, NULL);
+	CAM_INFO(CAM_MEM, "dump %s wrote %u of %u bytes (len %zu) w=%zd",
+		path, n, want, len, w);
+
+unmap:
+	cam_mem_util_unmap_cpu_va(dmabuf, vaddr);
+put_buf:
+	dma_buf_put(dmabuf);
+	return rc;
+}
+EXPORT_SYMBOL(cam_mem_mgr_dump_buf);
+MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 int cam_mem_mgr_cache_ops(struct cam_mem_cache_ops_cmd *cmd)
 {
 	int rc = 0, idx;
@@ -745,10 +847,12 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 	enum cam_smmu_region_id region,
 	bool is_internal)
 {
-	int i;
-	int rc = -1;
+	int i, j;
+	int rc = 0;
 	int dir = cam_mem_util_get_dma_dir(flags);
 	bool dis_delayed_unmap = false;
+	int32_t hdls[CAM_MEM_MMU_MAX_HANDLE];
+	int num_hdls_unique = 0;
 
 	if (dir < 0) {
 		CAM_ERR(CAM_MEM, "fail to map DMA direction, dir=%d", dir);
@@ -762,9 +866,23 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 		"map_hw_va : fd = %d,  flags = 0x%x, dir=%d, num_hdls=%d",
 		fd, flags, dir, num_hdls);
 
+	/*
+	 * A single SMMU context can be handed over more than once, for example
+	 * when the CDM has no IOMMU context of its own and resolves to the ISP
+	 * context.  Map every context only once, otherwise the second request
+	 * for the same fd is rejected as already mapped.
+	 */
+	for (i = 0; i < num_hdls; i++) {
+		for (j = 0; j < num_hdls_unique; j++)
+			if (hdls[j] == mmu_hdls[i])
+				break;
+		if (j == num_hdls_unique)
+			hdls[num_hdls_unique++] = mmu_hdls[i];
+	}
+
 	if (flags & CAM_MEM_FLAG_PROTECTED_MODE) {
-		for (i = 0; i < num_hdls; i++) {
-			rc = cam_smmu_map_stage2_iova(mmu_hdls[i],
+		for (i = 0; i < num_hdls_unique; i++) {
+			rc = cam_smmu_map_stage2_iova(hdls[i],
 				fd,
 				dir,
 				hw_vaddr,
@@ -773,13 +891,13 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 			if (rc < 0) {
 				CAM_ERR(CAM_MEM,
 					"Failed to securely map to smmu, i=%d, fd=%d, dir=%d, mmu_hdl=%d, rc=%d",
-					i, fd, dir, mmu_hdls[i], rc);
+					i, fd, dir, hdls[i], rc);
 				goto multi_map_fail;
 			}
 		}
 	} else {
-		for (i = 0; i < num_hdls; i++) {
-			rc = cam_smmu_map_user_iova(mmu_hdls[i],
+		for (i = 0; i < num_hdls_unique; i++) {
+			rc = cam_smmu_map_user_iova(hdls[i],
 				fd,
 				dis_delayed_unmap,
 				dir,
@@ -791,7 +909,7 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 			if (rc < 0) {
 				CAM_ERR(CAM_MEM,
 					"Failed to map to smmu, i=%d, fd=%d, dir=%d, mmu_hdl=%d, region=%d, rc=%d",
-					i, fd, dir, mmu_hdls[i], region, rc);
+					i, fd, dir, hdls[i], region, rc);
 				goto multi_map_fail;
 			}
 		}
@@ -799,14 +917,12 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 
 	return rc;
 multi_map_fail:
-	if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
-		for (--i; i > 0; i--)
-			cam_smmu_unmap_stage2_iova(mmu_hdls[i], fd);
-	else
-		for (--i; i > 0; i--)
-			cam_smmu_unmap_user_iova(mmu_hdls[i],
-				fd,
-				CAM_SMMU_REGION_IO);
+	for (--i; i >= 0; i--) {
+		if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
+			cam_smmu_unmap_stage2_iova(hdls[i], fd);
+		else
+			cam_smmu_unmap_user_iova(hdls[i], fd, region);
+	}
 	return rc;
 
 }
@@ -1069,12 +1185,14 @@ static int cam_mem_util_unmap_hw_va(int32_t idx,
 	enum cam_smmu_region_id region,
 	enum cam_smmu_mapping_client client)
 {
-	int i;
+	int i, j;
 	uint32_t flags;
 	int32_t *mmu_hdls;
 	int num_hdls;
 	int fd;
 	int rc = 0;
+	int32_t hdls[CAM_MEM_MMU_MAX_HANDLE];
+	int num_hdls_unique = 0;
 
 	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0) {
 		CAM_ERR(CAM_MEM, "Incorrect index");
@@ -1090,23 +1208,32 @@ static int cam_mem_util_unmap_hw_va(int32_t idx,
 		"unmap_hw_va : idx=%d, fd=%x, flags=0x%x, num_hdls=%d, client=%d",
 		idx, fd, flags, num_hdls, client);
 
+	/* Unmap each SMMU context once, mirroring cam_mem_util_map_hw_va(). */
+	for (i = 0; i < num_hdls; i++) {
+		for (j = 0; j < num_hdls_unique; j++)
+			if (hdls[j] == mmu_hdls[i])
+				break;
+		if (j == num_hdls_unique)
+			hdls[num_hdls_unique++] = mmu_hdls[i];
+	}
+
 	if (flags & CAM_MEM_FLAG_PROTECTED_MODE) {
-		for (i = 0; i < num_hdls; i++) {
-			rc = cam_smmu_unmap_stage2_iova(mmu_hdls[i], fd);
+		for (i = 0; i < num_hdls_unique; i++) {
+			rc = cam_smmu_unmap_stage2_iova(hdls[i], fd);
 			if (rc < 0) {
 				CAM_ERR(CAM_MEM,
 					"Failed in secure unmap, i=%d, fd=%d, mmu_hdl=%d, rc=%d",
-					i, fd, mmu_hdls[i], rc);
+					i, fd, hdls[i], rc);
 				goto unmap_end;
 			}
 		}
 	} else {
-		for (i = 0; i < num_hdls; i++) {
+		for (i = 0; i < num_hdls_unique; i++) {
 			if (client == CAM_SMMU_MAPPING_USER) {
-				rc = cam_smmu_unmap_user_iova(mmu_hdls[i],
+				rc = cam_smmu_unmap_user_iova(hdls[i],
 					fd, region);
 			} else if (client == CAM_SMMU_MAPPING_KERNEL) {
-				rc = cam_smmu_unmap_kernel_iova(mmu_hdls[i],
+				rc = cam_smmu_unmap_kernel_iova(hdls[i],
 					tbl.bufq[idx].dma_buf, region);
 			} else {
 				CAM_ERR(CAM_MEM,
@@ -1117,7 +1244,7 @@ static int cam_mem_util_unmap_hw_va(int32_t idx,
 			if (rc < 0) {
 				CAM_ERR(CAM_MEM,
 					"Failed in unmap, i=%d, fd=%d, mmu_hdl=%d, region=%d, rc=%d",
-					i, fd, mmu_hdls[i], region, rc);
+					i, fd, hdls[i], region, rc);
 				goto unmap_end;
 			}
 		}

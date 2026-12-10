@@ -23,6 +23,8 @@ static struct cam_req_mgr_core_link g_links[MAXIMUM_LINKS_PER_SESSION];
 
 void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 {
+	int i;
+
 	link->link_hdl = 0;
 	link->num_devs = 0;
 	link->max_delay = CAM_PIPELINE_DELAY_0;
@@ -48,6 +50,11 @@ void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 	link->initial_skip = true;
 	link->sof_timestamp = 0;
 	link->prev_sof_timestamp = 0;
+
+	for (i = 0; i < CAM_PIPELINE_DELAY_MAX; i++) {
+		link->req.apply_data[i].req_id = -1;
+		link->req.prev_apply_data[i].req_id = -1;
+	}
 }
 
 void cam_req_mgr_handle_core_shutdown(void)
@@ -170,6 +177,66 @@ static int __cam_req_mgr_inject_delay(
 			tbl->num_slots);
 		tbl = tbl->next;
 	}
+	return rc;
+}
+
+/**
+ * __cam_req_mgr_notify_frame_skip()
+ *
+ * @brief : Notify all devices of frame skipping
+ * @link  : link on which the frame is being skipped
+ * @trigger: trigger point at which the skip is notified
+ *
+ * @return: 0 on success
+ */
+static int __cam_req_mgr_notify_frame_skip(
+	struct cam_req_mgr_core_link *link,
+	uint32_t trigger)
+{
+	int                                  rc = 0, i, pd, idx;
+	struct cam_req_mgr_apply_request     frame_skip;
+	struct cam_req_mgr_apply            *apply_data = NULL;
+	struct cam_req_mgr_connected_device *dev = NULL;
+	struct cam_req_mgr_tbl_slot         *slot = NULL;
+
+	apply_data = link->req.prev_apply_data;
+
+	for (i = 0; i < link->num_devs; i++) {
+		dev = &link->l_dev[i];
+		if (!dev)
+			continue;
+
+		pd = dev->dev_info.p_delay;
+		if (pd >= CAM_PIPELINE_DELAY_MAX) {
+			CAM_WARN(CAM_CRM, "pd %d greater than max", pd);
+			continue;
+		}
+
+		if (apply_data[pd].req_id <= 0)
+			continue;
+
+		idx = apply_data[pd].idx;
+		slot = &dev->pd_tbl->slot[idx];
+
+		if ((slot->dev_hdl == dev->dev_hdl) &&
+			(slot->is_applied)) {
+			slot->is_applied = false;
+			continue;
+		}
+
+		frame_skip.dev_hdl = dev->dev_hdl;
+		frame_skip.link_hdl = link->link_hdl;
+		frame_skip.request_id = apply_data[pd].req_id;
+		frame_skip.trigger_point = trigger;
+		frame_skip.report_if_bubble = 0;
+
+		CAM_DBG(CAM_REQ,
+			"Notify_frame_skip: link_hdl %x pd %d req_id %lld",
+			link->link_hdl, pd, apply_data[pd].req_id);
+		if ((dev->ops) && (dev->ops->notify_frame_skip))
+			dev->ops->notify_frame_skip(&frame_skip);
+	}
+
 	return rc;
 }
 
@@ -723,9 +790,21 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			}
 			if (link->req.apply_data[pd].skip_idx ||
 				link->req.apply_data[pd].req_id < 0) {
-				CAM_DBG(CAM_CRM, "skip %d req_id %lld",
+				CAM_DBG(CAM_CRM,
+					"dev %s skip %d req_id %lld",
+					dev->dev_info.name,
 					link->req.apply_data[pd].skip_idx,
 					link->req.apply_data[pd].req_id);
+				if (link->req.prev_apply_data[pd].req_id <= 0)
+					continue;
+				apply_req.dev_hdl = dev->dev_hdl;
+				apply_req.request_id =
+					link->req.prev_apply_data[pd].req_id;
+				apply_req.trigger_point = 0;
+				apply_req.report_if_bubble = 0;
+				if ((dev->ops) &&
+					(dev->ops->notify_frame_skip))
+					dev->ops->notify_frame_skip(&apply_req);
 				continue;
 			}
 			if (!(dev->dev_info.trigger & trigger))
@@ -773,6 +852,11 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			if (dev->ops && dev->ops->process_evt)
 				dev->ops->process_evt(&evt_data);
 		}
+		__cam_req_mgr_notify_frame_skip(link, trigger);
+	} else {
+		memcpy(link->req.prev_apply_data, link->req.apply_data,
+			CAM_PIPELINE_DELAY_MAX *
+			sizeof(struct cam_req_mgr_apply));
 	}
 	return rc;
 }
@@ -1472,6 +1556,8 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 				rc = -EPERM;
 			}
 			spin_unlock_bh(&link->link_state_spin_lock);
+			__cam_req_mgr_notify_frame_skip(link, trigger);
+			__cam_req_mgr_validate_crm_wd_timer(link);
 			goto end;
 		}
 	}
@@ -2182,6 +2268,11 @@ int cam_req_mgr_process_flush_req(void *priv, void *data)
 		if (device->ops && device->ops->flush_req)
 			rc = device->ops->flush_req(&flush_req);
 	}
+	for (i = 0; i < CAM_PIPELINE_DELAY_MAX; i++) {
+		link->req.apply_data[i].req_id = -1;
+		link->req.prev_apply_data[i].req_id = -1;
+	}
+
 	complete(&link->workq_comp);
 	mutex_unlock(&link->req.lock);
 

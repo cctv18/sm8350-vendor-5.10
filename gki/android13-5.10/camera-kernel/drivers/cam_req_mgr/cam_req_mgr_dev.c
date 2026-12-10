@@ -296,19 +296,44 @@ static int cam_unsubscribe_event(struct v4l2_fh *fh,
 	return v4l2_event_unsubscribe(fh, sub);
 }
 
+static atomic_t g_cam_priv_ioctl_seq = ATOMIC_INIT(0);
+
 static long cam_private_ioctl(struct file *file, void *fh,
 	bool valid_prio, unsigned int cmd, void *arg)
 {
 	int rc;
+	int seq;
 	struct cam_control *k_ioctl;
 
-	if ((!arg) || (cmd != VIDIOC_CAM_CONTROL))
+	seq = atomic_inc_return(&g_cam_priv_ioctl_seq);
+	if (seq <= 600)
+		CAM_INFO(CAM_CRM,
+			"priv_ioctl[%d] cmd=0x%08x expect=0x%08x ioc_size=%u arg=%px sizeof(cam_control)=%zu",
+			seq, cmd, VIDIOC_CAM_CONTROL, (unsigned int)_IOC_SIZE(cmd),
+			arg, sizeof(struct cam_control));
+
+	if ((!arg) || (cmd != VIDIOC_CAM_CONTROL)) {
+		if (seq <= 600)
+			CAM_ERR(CAM_CRM,
+				"priv_ioctl[%d] reject cmd=0x%08x arg=%px",
+				seq, cmd, arg);
 		return -EINVAL;
+	}
 
 	k_ioctl = (struct cam_control *)arg;
 
-	if (!k_ioctl->handle)
+	if (seq <= 600)
+		CAM_INFO(CAM_CRM,
+			"priv_ioctl[%d] op=0x%x size=%u htype=%u handle=0x%llx",
+			seq, k_ioctl->op_code, k_ioctl->size,
+			k_ioctl->handle_type,
+			(unsigned long long)k_ioctl->handle);
+
+	if (!k_ioctl->handle) {
+		if (seq <= 600)
+			CAM_ERR(CAM_CRM, "priv_ioctl[%d] null handle", seq);
 		return -EINVAL;
+	}
 
 	switch (k_ioctl->op_code) {
 	case CAM_REQ_MGR_CREATE_SESSION: {
@@ -540,8 +565,13 @@ static long cam_private_ioctl(struct file *file, void *fh,
 	case CAM_REQ_MGR_LINK_CONTROL: {
 		struct cam_req_mgr_link_control cmd;
 
-		if (k_ioctl->size != sizeof(cmd))
+		if (k_ioctl->size != sizeof(cmd)) {
+			if (seq <= 600)
+				CAM_ERR(CAM_CRM,
+					"link_control size mismatch user=%u kernel=%zu",
+					k_ioctl->size, sizeof(cmd));
 			return -EINVAL;
+		}
 
 		if (copy_from_user(&cmd,
 			u64_to_user_ptr(k_ioctl->handle),
@@ -550,7 +580,19 @@ static long cam_private_ioctl(struct file *file, void *fh,
 			break;
 		}
 
+		if (seq <= 600)
+			CAM_INFO(CAM_CRM,
+				"link_control ops=%d ses=0x%x num_links=%d res=%d init_to=%d,%d lnk=0x%x,0x%x",
+				cmd.ops, cmd.session_hdl, cmd.num_links,
+				cmd.reserved, cmd.init_timeout[0],
+				cmd.init_timeout[1], cmd.link_hdls[0],
+				cmd.link_hdls[1]);
+
 		rc = cam_req_mgr_link_control(&cmd);
+		if (seq <= 600)
+			CAM_INFO(CAM_CRM,
+				"link_control rc=%d (mapped=%d)", rc,
+				rc ? -EINVAL : 0);
 		if (rc)
 			rc = -EINVAL;
 		}
