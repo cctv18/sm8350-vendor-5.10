@@ -812,6 +812,23 @@ void bolero_wsa_pa_on(struct device *dev, bool adie_lb)
 }
 EXPORT_SYMBOL(bolero_wsa_pa_on);
 
+void bolero_wsa_pa_off(struct device *dev)
+{
+	struct bolero_priv *priv;
+
+	if (!dev)
+		return;
+	if (!bolero_is_valid_child_dev(dev))
+		return;
+
+	priv = dev_get_drvdata(dev->parent);
+	if (!priv)
+		return;
+
+	bolero_cdc_notifier_call(priv, BOLERO_SLV_EVT_PA_OFF);
+}
+EXPORT_SYMBOL(bolero_wsa_pa_off);
+
 int bolero_get_version(struct device *dev)
 {
 	struct bolero_priv *priv;

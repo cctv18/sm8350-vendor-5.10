@@ -247,6 +247,7 @@ struct wsa_macro_priv {
 	u16 default_clk_id;
 	u32 pcm_rate_vi;
 	int wsa_digital_mute_status[WSA_MACRO_RX_MAX];
+	int wsa_rx_vol_save[WSA_MACRO_RX_MAX];
 };
 
 static int wsa_macro_config_ear_spkr_gain(struct snd_soc_component *component,
@@ -851,13 +852,17 @@ static int wsa_macro_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 	struct snd_soc_component *component = dai->component;
 	struct device *wsa_dev = NULL;
 	struct wsa_macro_priv *wsa_priv = NULL;
-	uint16_t j = 0, reg = 0, mix_reg = 0, dsm_reg = 0;
+	uint16_t j = 0, reg = 0, mix_reg = 0, dsm_reg = 0, vol_reg = 0;
 	u16 int_mux_cfg0 = 0, int_mux_cfg1 = 0;
 	u8 int_mux_cfg0_val = 0, int_mux_cfg1_val = 0;
 	bool adie_lb = false;
 
 	if (!wsa_macro_get_data(component, &wsa_dev, &wsa_priv, __func__))
 		return -EINVAL;
+
+	pr_debug("WSAMUTE enter dai=%d mute=%d stream=%d j=%lu\n",
+		dai->id, mute, stream, jiffies);
+
 
 	if (mute) {
 		switch (dai->id) {
@@ -869,21 +874,52 @@ static int wsa_macro_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 			 * the RX path still carries a signal, or a DC offset,
 			 * at that point, the PA discharge produces a current
 			 * spike large enough to collapse VBAT and trip the
-			 * PMIC UVLO comparator.  Mute the digital path and let
-			 * the DSM and PA output settle before the DAPM
-			 * sequence is allowed to remove power.
+			 * PMIC UVLO comparator.  Mute the digital path, ramp
+			 * the RX gain down and let the DSM and the PA output
+			 * settle before the DAPM sequence removes power.
 			 */
 			for (j = 0; j < NUM_INTERPOLATORS; j++) {
 				reg = BOLERO_CDC_WSA_RX0_RX_PATH_CTL +
 						(j * WSA_MACRO_RX_PATH_OFFSET);
 				mix_reg = BOLERO_CDC_WSA_RX0_RX_PATH_MIX_CTL +
 						(j * WSA_MACRO_RX_PATH_OFFSET);
+				vol_reg = BOLERO_CDC_WSA_RX0_RX_VOL_CTL +
+						(j * WSA_MACRO_RX_PATH_OFFSET);
 				snd_soc_component_update_bits(component, reg,
 							0x10, 0x10);
 				snd_soc_component_update_bits(component,
 						mix_reg, 0x10, 0x10);
+				wsa_priv->wsa_rx_vol_save[j] =
+					snd_soc_component_read(component,
+								vol_reg);
+				/* -84 dB, the minimum digital gain */
+				snd_soc_component_write(component, vol_reg,
+							0xAC);
 			}
-			usleep_range(20000, 30000);
+			pr_debug("WSAMUTE rx0 ctl=%x mix=%x vol=%x rx1 ctl=%x mix=%x vol=%x j=%lu\n",
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX0_RX_PATH_CTL),
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX0_RX_PATH_MIX_CTL),
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX0_RX_VOL_CTL),
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX1_RX_PATH_CTL),
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX1_RX_PATH_MIX_CTL),
+				snd_soc_component_read(component,
+					BOLERO_CDC_WSA_RX1_RX_VOL_CTL),
+				jiffies);
+			usleep_range(400000, 420000);
+			pr_debug("WSAMUTE rx settled j=%lu\n", jiffies);
+			/*
+			 * Power the WSA883x PA down while the SoundWire
+			 * master clock is still running.  If the DAPM
+			 * teardown is left to remove the boost converter
+			 * first, the PA discharge current collapses VBAT
+			 * and trips the PMIC UVLO comparator.
+			 */
+			bolero_wsa_pa_off(wsa_dev);
 			break;
 		default:
 			break;
@@ -892,9 +928,9 @@ static int wsa_macro_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 	}
 
 	/*
-	 * Undo the digital mute applied above.  The mute must be released
-	 * before the RX interpolators are re-enabled, otherwise the next
-	 * playback would start with the RX path still muted.
+	 * Undo the digital mute and the gain ramp applied above.  Both must be
+	 * released before the RX interpolators are re-enabled, otherwise the
+	 * next playback would start attenuated and muted.
 	 */
 	switch (dai->id) {
 	case WSA_MACRO_AIF1_PB:
@@ -904,6 +940,10 @@ static int wsa_macro_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 					(j * WSA_MACRO_RX_PATH_OFFSET);
 			mix_reg = BOLERO_CDC_WSA_RX0_RX_PATH_MIX_CTL +
 					(j * WSA_MACRO_RX_PATH_OFFSET);
+			vol_reg = BOLERO_CDC_WSA_RX0_RX_VOL_CTL +
+					(j * WSA_MACRO_RX_PATH_OFFSET);
+			snd_soc_component_write(component, vol_reg,
+					wsa_priv->wsa_rx_vol_save[j] & 0xFF);
 			snd_soc_component_update_bits(component, reg, 0x10, 0x00);
 			snd_soc_component_update_bits(component, mix_reg,
 						0x10, 0x00);
@@ -1280,6 +1320,7 @@ static void wsa_macro_hd2_control(struct snd_soc_component *component,
 static int wsa_macro_enable_swr(struct snd_soc_dapm_widget *w,
 		struct snd_kcontrol *kcontrol, int event)
 {
+
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(w->dapm);
 	int ch_cnt;
@@ -1289,6 +1330,7 @@ static int wsa_macro_enable_swr(struct snd_soc_dapm_widget *w,
 	if (!wsa_macro_get_data(component, &wsa_dev, &wsa_priv, __func__))
 		return -EINVAL;
 
+	pr_debug("WSAPATH wsa_macro_enable_swr %s ev=%d j=%lu\n", w->name, event, jiffies);
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		if (!(strnstr(w->name, "RX0", sizeof("WSA_RX0"))) &&
@@ -1332,6 +1374,7 @@ static int wsa_macro_enable_swr(struct snd_soc_dapm_widget *w,
 static int wsa_macro_enable_mix_path(struct snd_soc_dapm_widget *w,
 		struct snd_kcontrol *kcontrol, int event)
 {
+
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(w->dapm);
 	u16 gain_reg;
@@ -1350,6 +1393,7 @@ static int wsa_macro_enable_mix_path(struct snd_soc_dapm_widget *w,
 		return 0;
 	}
 
+	pr_debug("WSAPATH wsa_macro_enable_mix_path %s ev=%d j=%lu\n", w->name, event, jiffies);
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		wsa_macro_enable_swr(w, kcontrol, event);
@@ -1530,6 +1574,7 @@ static int wsa_macro_enable_main_path(struct snd_soc_dapm_widget *w,
 				      struct snd_kcontrol *kcontrol,
 				      int event)
 {
+
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(w->dapm);
 	u16 reg = 0;
@@ -1543,6 +1588,7 @@ static int wsa_macro_enable_main_path(struct snd_soc_dapm_widget *w,
 
 	reg = BOLERO_CDC_WSA_RX0_RX_PATH_CTL +
 			WSA_MACRO_RX_PATH_OFFSET * w->shift;
+	pr_debug("WSAPATH wsa_macro_enable_main_path %s ev=%d j=%lu\n", w->name, event, jiffies);
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		if (wsa_macro_adie_lb(component, w->shift)) {
@@ -1825,6 +1871,8 @@ static int wsa_macro_spk_boost_event(struct snd_soc_dapm_widget *w,
 		return -EINVAL;
 	}
 
+	pr_debug("WSAMACRO boost event %s ev=%d j=%lu\n", w->name, event, jiffies);
+
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		snd_soc_component_update_bits(component, boost_path_cfg1,
@@ -1839,6 +1887,7 @@ static int wsa_macro_spk_boost_event(struct snd_soc_dapm_widget *w,
 		snd_soc_component_update_bits(component, reg, 0x10, 0x00);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
+		pr_debug("WSAMACRO boost POST_PMD %s j=%lu\n", w->name, jiffies);
 		snd_soc_component_update_bits(component, boost_path_ctl,
 						0x10, 0x00);
 		snd_soc_component_update_bits(component, boost_path_cfg1,
@@ -1854,6 +1903,7 @@ static int wsa_macro_enable_vbat(struct snd_soc_dapm_widget *w,
 				 struct snd_kcontrol *kcontrol,
 				 int event)
 {
+
 	struct snd_soc_component *component =
 			snd_soc_dapm_to_component(w->dapm);
 	struct device *wsa_dev = NULL;
@@ -1873,6 +1923,7 @@ static int wsa_macro_enable_vbat(struct snd_soc_dapm_widget *w,
 		softclip_path = WSA_MACRO_SOFTCLIP1;
 	}
 
+	pr_debug("WSAPATH wsa_macro_enable_vbat %s ev=%d j=%lu\n", w->name, event, jiffies);
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		/* Enable clock for VBAT block */
