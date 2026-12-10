@@ -192,6 +192,7 @@ struct cam_isp_hw_epoch_event_data {
  * @num_handles:           Number of resource handeles
  * @resource_handle:       Resource handle array
  * @timestamp:             Timestamp for the buf done event
+ * @evt_param:             Event specific parameter
  *
  */
 struct cam_isp_hw_done_event_data {
@@ -199,6 +200,7 @@ struct cam_isp_hw_done_event_data {
 	uint32_t             resource_handle[
 				CAM_NUM_OUT_PER_COMP_IRQ_MAX];
 	uint64_t       timestamp;
+	uint32_t       evt_param;
 };
 
 /**

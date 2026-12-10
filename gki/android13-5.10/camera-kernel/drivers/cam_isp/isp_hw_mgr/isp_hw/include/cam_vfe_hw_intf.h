@@ -90,16 +90,17 @@ enum cam_vfe_reset_type {
 /*
  * struct cam_vfe_hw_get_hw_cap:
  *
- * @max_width:               Max width supported by HW
- * @max_height:              Max height supported by HW
- * @max_pixel_num:           Max Pixel channels available
- * @max_rdi_num:             Max Raw channels available
+ * @Brief:     Argument type for fetching the hw information for Query caps
+ * @major:     Major revision number
+ * @minor:     Minor revision number
+ * @incr:      Increment revision number
+ * @is_lite:   Flag to indicate Whether a full vfe or a Lite vfe
  */
 struct cam_vfe_hw_get_hw_cap {
-	uint32_t                max_width;
-	uint32_t                max_height;
-	uint32_t                max_pixel_num;
-	uint32_t                max_rdi_num;
+	uint32_t                major;
+	uint32_t                minor;
+	uint32_t                incr;
+	bool                    is_lite;
 };
 
 /*
@@ -128,6 +129,7 @@ struct cam_vfe_hw_vfe_out_acquire_args {
 	uint32_t                              is_master;
 	uint32_t                              dual_slave_core;
 	struct cam_cdm_utils_ops             *cdm_ops;
+	bool                                  disable_ubwc_comp;
 };
 
 /*
@@ -296,6 +298,7 @@ struct cam_vfe_bus_irq_evt_payload {
 	uint32_t                    evt_id;
 	uint32_t                    irq_reg_val[CAM_IFE_BUS_IRQ_REGISTERS_MAX];
 	struct cam_isp_timestamp    ts;
+	uint32_t                    evt_param;
 };
 
 /**

@@ -58,6 +58,7 @@ struct cam_ife_csid_hw_caps {
 	uint32_t      major_version;
 	uint32_t      minor_version;
 	uint32_t      version_incr;
+	bool          is_lite;
 };
 
 struct cam_isp_out_port_generic_info {
@@ -208,6 +209,8 @@ enum cam_ife_csid_cmd_type {
 	CAM_IFE_CSID_CMD_GET_TIME_STAMP,
 	CAM_IFE_CSID_SET_CSID_DEBUG,
 	CAM_IFE_CSID_SOF_IRQ_DEBUG,
+	CAM_IFE_CSID_SET_CONFIG,
+	CAM_IFE_CSID_SET_SENSOR_DIMENSION_CFG,
 	CAM_IFE_CSID_CMD_MAX,
 };
 
@@ -238,6 +241,28 @@ struct cam_ife_csid_clock_update_args {
  */
 struct cam_ife_csid_qcfa_update_args {
 	uint32_t                           qcfa_binning;
+};
+
+/*
+ * struct cam_ife_csid_epd_update_args:
+ *
+ * @epd_supported:                flag to check epd supported or not
+ */
+struct cam_ife_csid_epd_update_args {
+	uint32_t                           epd_supported;
+};
+
+/*
+ * struct cam_ife_sensor_dimension_update_args:
+ *
+ * @ppp_path:             expected ppp path configuration
+ * @ipp_path:             expected ipp path configuration
+ * @rdi_path:             expected rdi path configuration
+ */
+struct cam_ife_sensor_dimension_update_args {
+	struct cam_isp_sensor_dimension  ppp_path;
+	struct cam_isp_sensor_dimension  ipp_path;
+	struct cam_isp_sensor_dimension  rdi_path[CAM_IFE_CSID_RDI_MAX];
 };
 
 

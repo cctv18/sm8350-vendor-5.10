@@ -115,6 +115,8 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_GET_IRQ_REGISTER_DUMP,
 	CAM_ISP_HW_CMD_DUMP_HW,
 	CAM_ISP_HW_CMD_TPG_SET_PATTERN,
+	CAM_ISP_HW_CMD_BLANKING_UPDATE,
+	CAM_ISP_HW_CMD_TPG_CORE_CFG_CMD,
 	CAM_ISP_HW_CMD_MAX,
 };
 
@@ -170,6 +172,19 @@ struct cam_isp_resource_node {
 };
 
 /*
+ * struct cam_isp_blanking_config:
+ *
+ * @hbi:        horizontal blanking interval
+ * @vbi:        vertical blanking interval
+ * @node_res:   resource node to be updated
+ */
+struct cam_isp_blanking_config {
+	uint32_t                         hbi;
+	uint32_t                         vbi;
+	struct cam_isp_resource_node    *node_res;
+};
+
+/*
  * struct cam_isp_hw_event_info:
  *
  * @Brief:          Structure to pass event details to hw mgr
@@ -179,6 +194,7 @@ struct cam_isp_resource_node {
  * @hw_idx:         IFE hw index
  * @err_type:       Error type if any
  * @th_reg_val:     Any critical register value captured during th
+ * @evt_param:      Event specific parameter
  *
  */
 struct cam_isp_hw_event_info {
@@ -187,6 +203,7 @@ struct cam_isp_hw_event_info {
 	uint32_t                       hw_idx;
 	uint32_t                       err_type;
 	uint32_t                       th_reg_val;
+	uint32_t                       evt_param;
 };
 
 /*

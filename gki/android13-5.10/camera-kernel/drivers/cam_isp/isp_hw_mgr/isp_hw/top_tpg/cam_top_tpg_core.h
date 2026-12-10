@@ -113,6 +113,8 @@ struct cam_top_tpg_dt_cfg {
  */
 struct cam_top_tpg_cfg {
 	uint32_t                        pix_pattern;
+	uint32_t                        vc_dt_pattern_id;
+	uint32_t                        qcfa_en;
 	uint32_t                        phy_sel;
 	uint32_t                        num_active_lanes;
 	uint32_t                        vc_num;

@@ -32,6 +32,7 @@ struct cam_vfe_camif_ver3_reg_data {
 	uint32_t     dual_pd_extern_reg_update_shift;
 	uint32_t     extern_reg_update_mask;
 	uint32_t     dual_ife_pix_en_shift;
+	uint32_t     dual_ife_sync_sel_shift;
 	uint32_t     operating_mode_shift;
 	uint32_t     input_mux_sel_shift;
 
@@ -58,6 +59,7 @@ struct cam_vfe_camif_ver3_reg_data {
 	uint32_t     pp_camif_cfg_en_shift;
 	uint32_t     pp_camif_cfg_ife_out_en_shift;
 	uint32_t     top_debug_cfg_en;
+	uint32_t     dual_vfe_sync_mask;
 };
 
 struct cam_vfe_camif_ver3_hw_info {

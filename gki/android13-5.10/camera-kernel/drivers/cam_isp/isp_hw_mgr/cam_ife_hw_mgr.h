@@ -11,6 +11,7 @@
 #include "cam_isp_hw_mgr.h"
 #include "cam_vfe_hw_intf.h"
 #include "cam_ife_csid_hw_intf.h"
+#include "cam_cdm_intf_api.h"
 #include "cam_tasklet_util.h"
 
 /* IFE resource constants */
@@ -36,6 +37,7 @@ struct cam_ife_hw_mgr_debug {
 	uint32_t       enable_recovery;
 	uint32_t       enable_csid_recovery;
 	uint32_t       camif_debug;
+	bool           disable_ubwc_comp;
 	bool           enable_req_dump;
 	bool           per_req_reg_dump;
 };
@@ -64,6 +66,8 @@ struct cam_ife_hw_mgr_debug {
  *                          instance associated with this context.
  * @num_base                number of valid base data in the base array
  * @cdm_handle              cdm hw acquire handle
+ * @cdm_id                  cdm id of the acquired cdm
+ * @internal_cdm            indicate whether context uses internal cdm
  * @cdm_ops                 cdm util operation pointer for building
  *                          cdm commands
  * @cdm_cmd                 cdm base and length request pointer
@@ -112,6 +116,8 @@ struct cam_ife_hw_mgr_ctx {
 	struct cam_isp_ctx_base_info    base[CAM_IFE_HW_NUM_MAX];
 	uint32_t                        num_base;
 	uint32_t                        cdm_handle;
+	enum cam_cdm_id                 cdm_id;
+	bool                            internal_cdm;
 	struct cam_cdm_utils_ops       *cdm_ops;
 	struct cam_cdm_bl_request      *cdm_cmd;
 

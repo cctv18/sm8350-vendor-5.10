@@ -60,6 +60,12 @@ static int cam_vfe_get_dt_properties(struct cam_hw_soc_info *soc_info)
 
 	switch (soc_info->hw_version) {
 	case CAM_CPAS_TITAN_480_V100:
+	case CAM_CPAS_TITAN_580_V100:
+		if (!of_property_read_bool(of_node, "ubwc-static-cfg")) {
+			CAM_DBG(CAM_ISP, "ubwc-static-cfg not supported");
+			break;
+		}
+
 		num_ubwc_cfg = of_property_count_u32_elems(of_node,
 			"ubwc-static-cfg");
 
@@ -80,6 +86,10 @@ static int cam_vfe_get_dt_properties(struct cam_hw_soc_info *soc_info)
 				break;
 			}
 		}
+		CAM_DBG(CAM_ISP,
+			"vfe:%d ubwc_static_ctrl[0]:0x%X [1]:0x%X num:%d",
+			soc_info->index, vfe_soc_private->ubwc_static_ctrl[0],
+			vfe_soc_private->ubwc_static_ctrl[1], num_ubwc_cfg);
 		break;
 	default:
 		break;

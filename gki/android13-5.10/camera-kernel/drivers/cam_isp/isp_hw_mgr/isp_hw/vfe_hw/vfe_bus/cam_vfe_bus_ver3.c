@@ -87,6 +87,7 @@ struct cam_vfe_bus_ver3_common_data {
 	uint32_t                                    comp_done_shift;
 	bool                                        is_lite;
 	bool                                        hw_init;
+	bool                                        disable_ubwc_comp;
 	cam_hw_mgr_event_cb_func                    event_cb;
 	int                        rup_irq_handle[CAM_VFE_BUS_VER3_SRC_GRP_MAX];
 };
@@ -1385,6 +1386,12 @@ static int cam_vfe_bus_ver3_start_wm(struct cam_isp_resource_node *wm_res)
 	if (rsrc_data->en_ubwc) {
 		val = cam_io_r_mb(common_data->mem_base + ubwc_regs->mode_cfg);
 		val |= 0x1;
+		if (common_data->disable_ubwc_comp) {
+			val &= ~ubwc_regs->ubwc_comp_en_bit;
+			CAM_DBG(CAM_ISP,
+				"Force disable UBWC compression VFE:%d WM:%d mode_cfg:0x%x",
+				common_data->core_index, rsrc_data->index, val);
+		}
 		cam_io_w_mb(val, common_data->mem_base + ubwc_regs->mode_cfg);
 	}
 
@@ -1730,6 +1737,17 @@ static int cam_vfe_bus_ver3_start_comp_grp(
 		val |= rsrc_data->ubwc_static_ctrl;
 		cam_io_w_mb(val, common_data->mem_base +
 			common_data->common_reg->ubwc_static_ctrl);
+		CAM_DBG(CAM_ISP,
+			"VFE:%d comp_grp:%d ubwc_static_ctrl wr:0x%X rd:0x%X",
+			rsrc_data->common_data->core_index,
+			rsrc_data->comp_grp_type,
+			rsrc_data->ubwc_static_ctrl,
+			cam_io_r_mb(common_data->mem_base +
+				common_data->common_reg->ubwc_static_ctrl));
+	} else {
+		CAM_DBG(CAM_ISP, "VFE:%d comp_grp:%d ubwc_static_ctrl:0",
+			rsrc_data->common_data->core_index,
+			rsrc_data->comp_grp_type);
 	}
 
 	bus_irq_reg_mask[CAM_VFE_BUS_VER3_IRQ_REG0] =
@@ -1835,6 +1853,13 @@ static int cam_vfe_bus_ver3_init_comp_grp(uint32_t index,
 		else
 			rsrc_data->ubwc_static_ctrl =
 				vfe_soc_private->ubwc_static_ctrl[0];
+
+		CAM_DBG(CAM_ISP,
+			"comp_grp:%d ddr_type:%d ubwc_static[0]:0x%X [1]:0x%X sel:0x%X",
+			index, ddr_type,
+			vfe_soc_private->ubwc_static_ctrl[0],
+			vfe_soc_private->ubwc_static_ctrl[1],
+			rsrc_data->ubwc_static_ctrl);
 	}
 
 	list_add_tail(&comp_grp->list, &ver3_bus_priv->free_comp_grp);
@@ -1936,6 +1961,8 @@ static int cam_vfe_bus_ver3_acquire_vfe_out(void *bus_priv, void *acquire_args,
 
 	rsrc_data = rsrc_node->res_priv;
 	rsrc_data->common_data->event_cb = acq_args->event_cb;
+	rsrc_data->common_data->disable_ubwc_comp =
+		out_acquire_args->disable_ubwc_comp;
 	rsrc_data->priv = acq_args->priv;
 
 	secure_caps = cam_vfe_bus_ver3_can_be_secure(
@@ -2984,6 +3011,14 @@ static int cam_vfe_bus_ver3_update_ubwc_regs(
 	CAM_DBG(CAM_ISP, "WM:%d meta stride 0x%X",
 		wm_data->index, reg_val_pair[*j-1]);
 
+	if (wm_data->common_data->disable_ubwc_comp) {
+		wm_data->ubwc_mode_cfg &= ~ubwc_regs->ubwc_comp_en_bit;
+		CAM_DBG(CAM_ISP,
+			"Force disable UBWC compression VFE:%d WM:%d mode_cfg:0x%x",
+			wm_data->common_data->core_index, wm_data->index,
+			wm_data->ubwc_mode_cfg);
+	}
+
 	CAM_VFE_ADD_REG_VAL_PAIR(reg_val_pair, *j,
 		ubwc_regs->mode_cfg, wm_data->ubwc_mode_cfg);
 	CAM_DBG(CAM_ISP, "WM:%d ubwc_mode_cfg 0x%X",
@@ -3799,6 +3834,7 @@ int cam_vfe_bus_ver3_init(
 	bus_priv->common_data.comp_done_shift    =
 		ver3_hw_info->comp_done_shift;
 	bus_priv->common_data.hw_init            = false;
+	bus_priv->common_data.disable_ubwc_comp  = false;
 
 	bus_priv->common_data.is_lite = soc_private->is_ife_lite;
 

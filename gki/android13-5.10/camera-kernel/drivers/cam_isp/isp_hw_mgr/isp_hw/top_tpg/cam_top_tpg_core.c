@@ -666,6 +666,29 @@ static int cam_top_tpg_process_cmd(void *hw_priv,
 	case CAM_ISP_HW_CMD_TPG_SET_PATTERN:
 		rc = cam_top_tpg_set_top_tpg_pattern(tpg_hw, cmd_args);
 		break;
+	case CAM_ISP_HW_CMD_TPG_CORE_CFG_CMD: {
+		struct cam_isp_tpg_core_config *core_cfg;
+		struct cam_top_tpg_cfg         *tpg_data;
+
+		if (arg_size != sizeof(struct cam_isp_tpg_core_config)) {
+			CAM_ERR(CAM_ISP, "Invalid size %u expected %u",
+				arg_size,
+				sizeof(struct cam_isp_tpg_core_config));
+			rc = -EINVAL;
+			break;
+		}
+
+		core_cfg = (struct cam_isp_tpg_core_config *)cmd_args;
+		tpg_data = (struct cam_top_tpg_cfg *)tpg_hw->tpg_res.res_priv;
+		tpg_data->pix_pattern = core_cfg->pix_pattern;
+		tpg_data->vc_dt_pattern_id = core_cfg->vc_dt_pattern_id;
+		tpg_data->qcfa_en = core_cfg->qcfa_en;
+		CAM_DBG(CAM_ISP,
+			"pattern_id: 0x%x pix_pattern: 0x%x qcfa_en: 0x%x",
+			tpg_data->vc_dt_pattern_id, tpg_data->pix_pattern,
+			tpg_data->qcfa_en);
+		}
+		break;
 	default:
 		CAM_ERR(CAM_ISP, "TPG:%d unsupported cmd:%d",
 			tpg_hw->hw_intf->hw_idx, cmd_type);
