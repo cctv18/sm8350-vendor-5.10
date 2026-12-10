@@ -56,8 +56,12 @@ int32_t cam_actuator_parse_dt(struct cam_actuator_ctrl_t *a_ctrl,
 		CAM_DBG(CAM_ACTUATOR, "cci-device %d", a_ctrl->cci_num);
 	}
 
+	rc = cam_sensor_util_regulator_powerup(soc_info);
+	if (rc < 0)
+		return rc;
+
 	if (!soc_info->gpio_data) {
-		CAM_INFO(CAM_ACTUATOR, "No GPIO found");
+		CAM_DBG(CAM_ACTUATOR, "No GPIO found");
 		rc = 0;
 		return rc;
 	}

@@ -79,16 +79,48 @@ void cam_csiphy_reset(struct csiphy_device *csiphy_dev)
 	}
 }
 
+static uint16_t cam_csiphy_lane_assign_to_mask(uint16_t lane_assign,
+	uint8_t lane_cnt, bool is_3phase)
+{
+	static const uint16_t dphy_lane_bit[MAX_DPHY_DATA_LN] = {
+		BIT(0), BIT(2), BIT(3), BIT(4)
+	};
+	uint16_t lane_mask = 0;
+	uint8_t i, lane;
+
+	for (i = 0; i < lane_cnt; i++) {
+		lane = (lane_assign >> (4 * i)) & 0xF;
+		if (is_3phase) {
+			if (lane < CAM_CSIPHY_MAX_CPHY_LANES)
+				lane_mask |= BIT(lane);
+			else
+				CAM_WARN(CAM_CSIPHY, "Invalid cphy lane %u", lane);
+		} else {
+			if (lane < MAX_DPHY_DATA_LN)
+				lane_mask |= dphy_lane_bit[lane];
+			else
+				CAM_WARN(CAM_CSIPHY, "Invalid dphy lane %u", lane);
+		}
+	}
+
+	/* 2-phase DPHY always drives the dedicated clock lane */
+	if (!is_3phase)
+		lane_mask |= BIT(1);
+
+	return lane_mask;
+}
+
 int32_t cam_csiphy_update_secure_info(
 	struct csiphy_device *csiphy_dev,
 	struct cam_csiphy_info  *cam_cmd_csiphy_info,
 	struct cam_config_dev_cmd *cfg_dev)
 {
-	uint32_t clock_lane, adj_lane_mask, temp, phy_mask_len;
+	uint32_t adj_lane_mask = 0, phy_mask_len;
+	uint16_t lane_assign;
+	uint8_t lane_cnt, i, lane;
 	int32_t offset;
 
-	if (csiphy_dev->acquire_count >=
-		CSIPHY_MAX_INSTANCES) {
+	if (csiphy_dev->acquire_count >= CSIPHY_MAX_INSTANCES) {
 		CAM_ERR(CAM_CSIPHY, "Invalid acquire count");
 		return -EINVAL;
 	}
@@ -100,28 +132,20 @@ int32_t cam_csiphy_update_secure_info(
 		return -EINVAL;
 	}
 
-	if (cam_cmd_csiphy_info->combo_mode)
-		clock_lane =
-			csiphy_dev->ctrl_reg->csiphy_reg.csiphy_2ph_combo_ck_ln;
-	else
-		clock_lane =
-			csiphy_dev->ctrl_reg->csiphy_reg.csiphy_2ph_clock_lane;
-
-	adj_lane_mask = cam_cmd_csiphy_info->lane_mask & LANE_MASK_2PH &
-		~clock_lane;
-	temp = adj_lane_mask & (clock_lane - 1);
-	adj_lane_mask =
-		((adj_lane_mask & (~(clock_lane - 1))) >> 1) | temp;
-
-	if (cam_cmd_csiphy_info->csiphy_3phase)
-		adj_lane_mask = cam_cmd_csiphy_info->lane_mask & LANE_MASK_3PH;
+	lane_assign = cam_cmd_csiphy_info->lane_assign;
+	lane_cnt = cam_cmd_csiphy_info->lane_cnt;
+	for (i = 0; i < lane_cnt; i++) {
+		lane = (lane_assign >> (4 * i)) & 0xF;
+		adj_lane_mask |= BIT(lane);
+	}
 
 	csiphy_dev->csiphy_info.secure_mode[offset] = 1;
 
 	if (csiphy_dev->hw_version == CSIPHY_VERSION_V201) {
 		phy_mask_len = CAM_CSIPHY_MAX_DPHY_LANES +
 			CAM_CSIPHY_MAX_CPHY_LANES + 1;
-	} else if (csiphy_dev->hw_version == CSIPHY_VERSION_V121) {
+	} else if (csiphy_dev->hw_version == CSIPHY_VERSION_V121 ||
+		csiphy_dev->hw_version == CSIPHY_VERSION_V123) {
 		phy_mask_len =
 			(csiphy_dev->soc_info.index < MAX_PHY_MSK_PER_REG) ?
 			CAM_CSIPHY_MAX_DPHY_LANES + CAM_CSIPHY_MAX_CPHY_LANES :
@@ -136,17 +160,17 @@ int32_t cam_csiphy_update_secure_info(
 		csiphy_dev->csiphy_cpas_cp_reg_mask[offset] =
 			((uint64_t)adj_lane_mask) <<
 			(csiphy_dev->soc_info.index * phy_mask_len +
-			(!cam_cmd_csiphy_info->csiphy_3phase) *
+			(!csiphy_dev->csiphy_info.csiphy_3phase) *
 			(CAM_CSIPHY_MAX_CPHY_LANES));
 	} else {
 		csiphy_dev->csiphy_cpas_cp_reg_mask[offset] =
 			((uint64_t)adj_lane_mask) <<
 			((csiphy_dev->soc_info.index - MAX_PHY_MSK_PER_REG) *
 			phy_mask_len + SEC_LANE_CP_REG_LEN +
-			(!cam_cmd_csiphy_info->csiphy_3phase) *
+			(!csiphy_dev->csiphy_info.csiphy_3phase) *
 			(CAM_CSIPHY_MAX_CPHY_LANES));
 	}
-	CAM_DBG(CAM_CSIPHY, "csi phy idx:%d, cp_reg_mask:0x%lx",
+	CAM_DBG(CAM_CSIPHY, "csi phy idx:%d, cp_reg_mask:0x%llx",
 		csiphy_dev->soc_info.index,
 		csiphy_dev->csiphy_cpas_cp_reg_mask[offset]);
 	return 0;
@@ -224,11 +248,16 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 
 	csiphy_dev->config_count++;
 	csiphy_dev->csiphy_info.lane_cnt += cam_cmd_csiphy_info->lane_cnt;
-	csiphy_dev->csiphy_info.lane_mask |= cam_cmd_csiphy_info->lane_mask;
-	csiphy_dev->csiphy_info.csiphy_3phase =
-		cam_cmd_csiphy_info->csiphy_3phase;
-	csiphy_dev->csiphy_info.combo_mode |= cam_cmd_csiphy_info->combo_mode;
-	if (cam_cmd_csiphy_info->combo_mode == 1) {
+	csiphy_dev->csiphy_info.lane_assign |=
+		cam_cmd_csiphy_info->lane_assign;
+	csiphy_dev->csiphy_info.lane_mask |=
+		cam_csiphy_lane_assign_to_mask(
+			cam_cmd_csiphy_info->lane_assign,
+			cam_cmd_csiphy_info->lane_cnt,
+			csiphy_dev->csiphy_info.csiphy_3phase);
+	csiphy_dev->csiphy_info.mipi_flags =
+		cam_cmd_csiphy_info->mipi_flags;
+	if (csiphy_dev->csiphy_info.combo_mode == 1) {
 		csiphy_dev->csiphy_info.settle_time_combo_sensor =
 			cam_cmd_csiphy_info->settle_time;
 		csiphy_dev->csiphy_info.data_rate_combo_sensor =
@@ -635,14 +664,15 @@ static int32_t cam_csiphy_external_cmd(struct csiphy_device *csiphy_dev,
 	} else {
 		csiphy_dev->csiphy_info.lane_cnt =
 			cam_cmd_csiphy_info.lane_cnt;
-		csiphy_dev->csiphy_info.lane_cnt =
-			cam_cmd_csiphy_info.lane_cnt;
+		csiphy_dev->csiphy_info.lane_assign =
+			cam_cmd_csiphy_info.lane_assign;
 		csiphy_dev->csiphy_info.lane_mask =
-			cam_cmd_csiphy_info.lane_mask;
-		csiphy_dev->csiphy_info.csiphy_3phase =
-			cam_cmd_csiphy_info.csiphy_3phase;
-		csiphy_dev->csiphy_info.combo_mode =
-			cam_cmd_csiphy_info.combo_mode;
+			cam_csiphy_lane_assign_to_mask(
+				cam_cmd_csiphy_info.lane_assign,
+				cam_cmd_csiphy_info.lane_cnt,
+				csiphy_dev->csiphy_info.csiphy_3phase);
+		csiphy_dev->csiphy_info.mipi_flags =
+			cam_cmd_csiphy_info.mipi_flags;
 		csiphy_dev->csiphy_info.settle_time =
 			cam_cmd_csiphy_info.settle_time;
 		csiphy_dev->csiphy_info.data_rate =
@@ -712,6 +742,20 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
 				"Failed copying from User");
 			goto release_mutex;
 		}
+
+		csiphy_dev->combo_mode =
+			csiphy_acq_params.combo_mode ? 1 : 0;
+		csiphy_dev->cphy_dphy_combo_mode =
+			csiphy_acq_params.cphy_dphy_combo_mode ? 1 : 0;
+		csiphy_dev->csiphy_info.combo_mode = csiphy_dev->combo_mode;
+		csiphy_dev->csiphy_info.csiphy_3phase =
+			csiphy_acq_params.csiphy_3phase;
+
+		CAM_DBG(CAM_CSIPHY,
+			"ACQUIRE combo:%u cphy_dphy_combo:%u 3phase:%u",
+			csiphy_dev->combo_mode,
+			csiphy_dev->cphy_dphy_combo_mode,
+			csiphy_dev->csiphy_info.csiphy_3phase);
 
 		if (csiphy_dev->acquire_count == 2) {
 			CAM_ERR(CAM_CSIPHY,

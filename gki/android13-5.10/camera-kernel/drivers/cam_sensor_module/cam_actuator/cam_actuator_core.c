@@ -12,6 +12,19 @@
 #include "cam_common_util.h"
 #include "cam_packet_util.h"
 
+static void cam_actuator_vcm_refresh(struct work_struct *work);
+static int cam_actuator_write_reg(struct camera_io_master *io, uint32_t addr,
+	uint32_t data, uint32_t data_type);
+
+static int vcm_refresh_ms;
+module_param(vcm_refresh_ms, int, 0644);
+static int vcm_cur_dac = -1;
+static struct delayed_work vcm_refresh_work;
+static struct cam_actuator_ctrl_t *vcm_refresh_ctrl;
+static bool vcm_refresh_ready;
+static int vcm_refresh_cnt;
+module_param(vcm_refresh_cnt, int, 0644);
+
 int32_t cam_actuator_construct_default_power_setting(
 	struct cam_sensor_power_ctrl_t *power_info)
 {
@@ -107,8 +120,33 @@ static int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 	}
 
 	rc = camera_io_init(&a_ctrl->io_master_info);
-	if (rc < 0)
+	if (rc < 0) {
 		CAM_ERR(CAM_ACTUATOR, "cci init failed: rc: %d", rc);
+		return rc;
+	}
+
+	if (!vcm_refresh_ready) {
+		INIT_DELAYED_WORK(&vcm_refresh_work, cam_actuator_vcm_refresh);
+		vcm_refresh_ready = true;
+	}
+	/*
+	 * The part comes out of reset with its power down bit set, which leaves
+	 * the voice coil driver disabled: position writes are latched but the
+	 * lens never moves, and a lens that was moved externally relaxes back.
+	 * The tuning sequence only programs the position registers, so the bit
+	 * has to be cleared here for the driver to stay enabled.
+	 */
+	rc = cam_actuator_write_reg(&a_ctrl->io_master_info, 0x02, 0x00,
+		CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc < 0)
+		CAM_ERR(CAM_ACTUATOR, "failed to enable vcm driver rc %d", rc);
+	else
+		CAM_INFO(CAM_ACTUATOR, "vcm driver enabled");
+
+	vcm_refresh_ctrl = a_ctrl;
+	if (vcm_refresh_ms)
+		schedule_delayed_work(&vcm_refresh_work,
+			msecs_to_jiffies(vcm_refresh_ms));
 
 	return rc;
 }
@@ -134,6 +172,9 @@ static int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 		CAM_ERR(CAM_ACTUATOR, "failed: power_info %pK", power_info);
 		return -EINVAL;
 	}
+	vcm_refresh_ctrl = NULL;
+	cancel_delayed_work_sync(&vcm_refresh_work);
+
 	rc = cam_sensor_util_power_down(power_info, soc_info);
 	if (rc) {
 		CAM_ERR(CAM_ACTUATOR, "power down the core is failed:%d", rc);
@@ -145,12 +186,400 @@ static int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 	return rc;
 }
 
+/*
+ * The position is a plain ten bit code programmed with one 16 bit transfer
+ * at register 0x03: 0x03 carries D[9:8] and 0x04 carries D[7:0].  A write of
+ * 0x0190 reads back as 0x0190, and the tuning data uses the same layout, so
+ * the word coming from userspace is forwarded without translation.
+ */
+#define CAM_ACTUATOR_VCM_DAC_REG	0x03
+#define CAM_ACTUATOR_VCM_DAC_MASK	0x3ff
+
+/*
+ * Bit 0 of the control register freezes the driver: with it set the coil
+ * ignores every position written to 0x03 and the lens simply stays where it
+ * was.  Measured on the module, ctrl values with bit 0 set give a frame
+ * difference of 2.9 for a full 0..700 sweep while every even value gives
+ * 8.0, so the bit is masked on every write and the regulator still gates
+ * the supply on power down.
+ */
+static int vcm_pd_clear = 1;
+module_param(vcm_pd_clear, int, 0644);
+static int vcm_force_dac = -1;
+module_param(vcm_force_dac, int, 0644);
+static int vcm_force_raw = -1;
+module_param(vcm_force_raw, int, 0644);
+static int vcm_dbg;
+module_param(vcm_dbg, int, 0644);
+static int vcm_read = -1;
+module_param(vcm_read, int, 0644);
+static int vcm_dedup = 1;
+module_param(vcm_dedup, int, 0644);
+static int vcm_last_dac = -1;
+static int vcm_last_raw = -1;
+
+/*
+ * The lens travel of this module may be mirrored with respect to the
+ * direction assumed by the tuning data.  When enabled, the position code
+ * is complemented before it reaches the DAC.
+ */
+static int vcm_dac_invert;
+module_param(vcm_dac_invert, int, 0644);
+
+/*
+ * The voice coil driver only holds the lens while it keeps receiving
+ * position updates: once the autofocus loop converges it stops writing
+ * and the lens relaxes back to its rest position within a few hundred
+ * milliseconds, which is why a converged preview goes soft again.  Keep
+ * the last word and replay it on requests that carry no new settings.
+ */
+static int vcm_autohold;
+module_param(vcm_autohold, int, 0644);
+static int vcm_last_word = -1;
+static int vcm_autohold_cnt;
+module_param(vcm_autohold_cnt, int, 0644);
+
+static struct cam_actuator_ctrl_t *act_dbg_ctrl;
+static int vcm_hold;
+module_param(vcm_hold, int, 0644);
+static int vcm_ctrl = -1;
+module_param(vcm_ctrl, int, 0644);
+
+/*
+ * Bring-up hook: a single arbitrary register transaction, executed on the
+ * next apply request while the stream is running.  The address is consumed
+ * after the write so the register is touched exactly once.
+ */
+static int vcm_reg_addr = -1;
+module_param(vcm_reg_addr, int, 0644);
+static int vcm_reg_val;
+module_param(vcm_reg_val, int, 0644);
+static int vcm_reg_word;
+module_param(vcm_reg_word, int, 0644);
+static int vcm_rd_addr = -1;
+module_param(vcm_rd_addr, int, 0644);
+static int vcm_rd_word;
+module_param(vcm_rd_word, int, 0644);
+static int vcm_rep_dac = -1;
+module_param(vcm_rep_dac, int, 0644);
+static int vcm_rep_ctrl = -1;
+module_param(vcm_rep_ctrl, int, 0644);
+static int vcm_dump;
+module_param(vcm_dump, int, 0644);
+/*
+ * Bring-up override for the control register.  The vendor sequence leaves
+ * the driver in a state where the position is latched but the output stage
+ * is idle, so the lens relaxes between autofocus writes.  Pinning the
+ * control value keeps the stage enabled for the whole stream.
+ */
+static int vcm_fix_ctrl = -1;
+module_param(vcm_fix_ctrl, int, 0644);
+/*
+ * Minimum spacing between two position writes during an autofocus ramp.
+ * Zero disables the coalescing and keeps the original per-frame writes.
+ */
+static int vcm_ramp_us;
+module_param(vcm_ramp_us, int, 0644);
+static ktime_t vcm_ramp_ts;
+static int vcm_ramp_dac = -1;
+static bool vcm_ramp_pending;
+
+/*
+ * Optional linear remap of the position requested by userspace onto the
+ * travel actually usable by the module.  The destination range may run in
+ * either direction, which is what a mirrored lens needs.
+ *
+ * This module is in focus for every code between roughly 96 and 512, with
+ * the centre of that plateau at 384, while the tuning data sweeps 354..873
+ * and therefore spends most of its search outside the sharp region.  The
+ * defaults below compress the whole tuning range into 340..430, the middle
+ * of the plateau, so that the autofocus search stays inside the sharp region
+ * and any converged position is in focus.  A wide plateau also means the
+ * loop has little contrast to discriminate on, which is exactly what makes
+ * the mapping safe here: a narrower window would starve the search of the
+ * gradient it needs and it would stop on a random edge of the window.
+ */
+static int vcm_map_en = 1;
+module_param(vcm_map_en, int, 0644);
+static int vcm_map_lo = 354;
+module_param(vcm_map_lo, int, 0644);
+static int vcm_map_hi = 873;
+module_param(vcm_map_hi, int, 0644);
+static int vcm_map_dlo = 340;
+module_param(vcm_map_dlo, int, 0644);
+static int vcm_map_dhi = 430;
+module_param(vcm_map_dhi, int, 0644);
+
+/*
+ * The part is a DW9768 style voice coil driver: register 0x03 carries
+ * D[9:2] and register 0x04 carries D[1:0] in its upper two bits, so the
+ * ten bit code travels as one 16 bit word.  The tuning data already uses
+ * that packing (0x8480 is code 530), which means the word read from
+ * userspace has to be decoded into a code and re-encoded on the way out.
+ * Treating the word as a plain code silently truncates every request to
+ * the low four bits and the lens barely moves.
+ */
+/*
+ * Some tuning streams ship the position already packed the way a DW9768
+ * expects (0x03 = D[9:2], 0x04 = D[1:0] << 6), others simply write the
+ * ten bit code as a big endian word.  The stream used by this module is
+ * the plain form, so the repacking stays opt-in.
+ */
+static int vcm_pack_dw9768 = 0;
+module_param(vcm_pack_dw9768, int, 0644);
+
+static int cam_actuator_vcm_decode(uint32_t data)
+{
+	return (int)(data & CAM_ACTUATOR_VCM_DAC_MASK);
+}
+
+static uint32_t cam_actuator_vcm_encode(int code)
+{
+	code &= CAM_ACTUATOR_VCM_DAC_MASK;
+
+	if (!vcm_pack_dw9768)
+		return (uint32_t)code;
+
+	return (uint32_t)(((code >> 2) << 8) | ((code & 0x3) << 6));
+}
+
+static int cam_actuator_vcm_remap(int code)
+{
+	int span = vcm_map_hi - vcm_map_lo;
+	int out;
+
+	if (!vcm_map_en || !span)
+		return code;
+
+	out = vcm_map_dlo + ((code - vcm_map_lo) *
+		(vcm_map_dhi - vcm_map_dlo)) / span;
+
+	if (vcm_map_dlo <= vcm_map_dhi) {
+		if (out < vcm_map_dlo)
+			out = vcm_map_dlo;
+		if (out > vcm_map_dhi)
+			out = vcm_map_dhi;
+	} else {
+		if (out < vcm_map_dhi)
+			out = vcm_map_dhi;
+		if (out > vcm_map_dlo)
+			out = vcm_map_dlo;
+	}
+
+	return out;
+}
+
+static int cam_actuator_write_reg(struct camera_io_master *io, uint32_t addr,
+	uint32_t data, uint32_t data_type)
+{
+	struct cam_sensor_i2c_reg_array reg;
+	struct cam_sensor_i2c_reg_setting set;
+
+	memset(&reg, 0, sizeof(reg));
+	memset(&set, 0, sizeof(set));
+	reg.reg_addr = addr;
+	reg.reg_data = data;
+	set.reg_setting = &reg;
+	set.size = 1;
+	set.addr_type = CAMERA_SENSOR_I2C_TYPE_BYTE;
+	set.data_type = data_type;
+
+	return camera_io_dev_write(io, &set);
+}
+
+static void cam_actuator_direct_dac(struct camera_io_master *io, int dac, int ctrl)
+{
+	int rc = 0, rc2 = 0;
+
+	int act_idx = act_dbg_ctrl ? act_dbg_ctrl->soc_info.index : -1;
+
+	if (!io)
+		return;
+
+	/*
+	 * The VCM control register is byte wide while the DAC register is word
+	 * wide, so they cannot share a single i2c write transaction: the setting
+	 * carries one data_type for all entries and the second register would be
+	 * programmed with the wrong width.
+	 */
+	if (ctrl >= 0)
+		rc = cam_actuator_write_reg(io, 0x02,
+			(vcm_pd_clear ? (ctrl & ~BIT(0)) : ctrl) & 0xff,
+			CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (vcm_force_raw >= 0)
+		rc2 = cam_actuator_write_reg(io, CAM_ACTUATOR_VCM_DAC_REG,
+			(uint32_t)vcm_force_raw & 0xffff,
+			CAMERA_SENSOR_I2C_TYPE_WORD);
+	else
+		rc2 = cam_actuator_write_reg(io, CAM_ACTUATOR_VCM_DAC_REG,
+			cam_actuator_vcm_encode(dac), CAMERA_SENSOR_I2C_TYPE_WORD);
+
+	if (vcm_force_raw >= 0)
+		vcm_cur_dac = (int)((uint32_t)vcm_force_raw & CAM_ACTUATOR_VCM_DAC_MASK);
+	else if (dac >= 0)
+		vcm_cur_dac = dac;
+
+	CAM_INFO(CAM_ACTUATOR,
+		"ACT_DAC dac %d ctrl %d rc %d/%d sid 0x%x idx %d",
+		dac, ctrl, rc, rc2,
+		io->cci_client ? io->cci_client->sid : 0,
+		act_idx);
+}
+
+/*
+ * The voice coil driver drops its output stage when it sees no traffic for a
+ * while, which lets the lens relax back to its rest position even though the
+ * position register still reads the programmed code.  Preview keeps the lens
+ * in place only while autofocus is actively writing, so a converged position
+ * decays within a second and the picture goes soft again.  Rewriting the last
+ * code keeps the output stage alive.
+ */
+static void cam_actuator_vcm_refresh(struct work_struct *work)
+{
+	struct cam_actuator_ctrl_t *a_ctrl = vcm_refresh_ctrl;
+	int code;
+
+	if (!a_ctrl || !vcm_refresh_ms)
+		return;
+
+	mutex_lock(&(a_ctrl->actuator_mutex));
+	if (vcm_ramp_pending) {
+		vcm_cur_dac = vcm_ramp_dac;
+		vcm_ramp_pending = false;
+	}
+	code = vcm_cur_dac;
+	if (code >= 0) {
+		vcm_refresh_cnt++;
+		cam_actuator_write_reg(&a_ctrl->io_master_info,
+			CAM_ACTUATOR_VCM_DAC_REG,
+			cam_actuator_vcm_encode(code),
+			CAMERA_SENSOR_I2C_TYPE_WORD);
+	}
+	mutex_unlock(&(a_ctrl->actuator_mutex));
+
+	if (vcm_refresh_ctrl == a_ctrl && vcm_refresh_ms)
+		schedule_delayed_work(&vcm_refresh_work,
+			msecs_to_jiffies(vcm_refresh_ms));
+}
+
+static void cam_actuator_read_dac(struct camera_io_master *io)
+{
+	uint32_t dac = 0xdead, ctl = 0xdead;
+	int rc, rc2;
+
+	if (!io)
+		return;
+
+	rc = camera_io_dev_read(io, CAM_ACTUATOR_VCM_DAC_REG, &dac,
+		CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_WORD);
+	rc2 = camera_io_dev_read(io, 0x02, &ctl,
+		CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE);
+	CAM_INFO(CAM_ACTUATOR, "ACT_RD dac 0x%x (rc %d) code %d ctl 0x%x (rc %d)",
+		dac, rc, cam_actuator_vcm_decode(dac), ctl, rc2);
+}
+
+static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
+{
+	struct cam_sensor_i2c_reg_setting *reg_setting =
+		&i2c_list->i2c_settings;
+	uint32_t i;
+
+	if (i2c_list->op_code != CAM_SENSOR_I2C_WRITE_RANDOM &&
+		i2c_list->op_code != CAM_SENSOR_I2C_WRITE_SEQ &&
+		i2c_list->op_code != CAM_SENSOR_I2C_WRITE_BURST)
+		return;
+
+	for (i = 0; i < reg_setting->size; i++) {
+		uint32_t reg = reg_setting->reg_setting[i].reg_addr;
+
+		if (vcm_fix_ctrl >= 0 && reg == 0x02) {
+			reg_setting->reg_setting[i].reg_data =
+				(uint32_t)vcm_fix_ctrl & 0xff;
+			goto trace;
+		}
+		if (vcm_pd_clear && reg == 0x02 &&
+			(reg_setting->reg_setting[i].reg_data & BIT(0))) {
+			CAM_INFO(CAM_ACTUATOR,
+				"VCM_PD masked ctrl 0x%x -> 0x%x",
+				reg_setting->reg_setting[i].reg_data,
+				reg_setting->reg_setting[i].reg_data & ~BIT(0));
+			reg_setting->reg_setting[i].reg_data &= ~BIT(0);
+		}
+
+		if (reg != CAM_ACTUATOR_VCM_DAC_REG)
+			goto trace;
+
+		/*
+		 * While a position is being held for bring-up the userspace
+		 * autofocus stream must not reprogram the position, otherwise
+		 * every frame overwrites the code under test.  The entry still
+		 * reaches the i2c layer, so the held code has to be substituted
+		 * instead of simply skipping the override below.
+		 */
+		if (vcm_hold) {
+			if (vcm_cur_dac >= 0)
+				reg_setting->reg_setting[i].reg_data =
+					cam_actuator_vcm_encode(vcm_cur_dac);
+			goto trace;
+		}
+
+		/*
+		 * Autofocus writes a whole ramp of positions while it searches.
+		 * The actuator only needs the final position: write the first
+		 * step through, then coalesce the rest of the burst so the coil
+		 * sees a single settle instead of a full-rate ping-pong that is
+		 * both audible and slow to damp.
+		 */
+		if (vcm_ramp_us) {
+			ktime_t now = ktime_get();
+			if (now - vcm_ramp_ts < vcm_ramp_us * 1000) {
+				vcm_ramp_dac = cam_actuator_vcm_decode(
+					reg_setting->reg_setting[i].reg_data);
+				vcm_ramp_pending = true;
+				goto trace;
+			}
+			vcm_ramp_ts = now;
+			vcm_ramp_pending = false;
+		}
+
+		if (vcm_force_raw >= 0) {
+			reg_setting->reg_setting[i].reg_data =
+				(uint32_t)vcm_force_raw & 0xffff;
+		} else if (vcm_force_dac >= 0) {
+			reg_setting->reg_setting[i].reg_data =
+				cam_actuator_vcm_encode(vcm_force_dac);
+		} else if (vcm_map_en || vcm_dac_invert) {
+			int code = cam_actuator_vcm_decode(
+				reg_setting->reg_setting[i].reg_data);
+
+			code = cam_actuator_vcm_remap(code);
+			if (vcm_dac_invert)
+				code = CAM_ACTUATOR_VCM_DAC_MASK - code;
+			reg_setting->reg_setting[i].reg_data =
+				cam_actuator_vcm_encode(code);
+		}
+		vcm_cur_dac = cam_actuator_vcm_decode(
+			reg_setting->reg_setting[i].reg_data);
+		vcm_last_word = (int)reg_setting->reg_setting[i].reg_data;
+trace:
+		if (vcm_dbg)
+			CAM_INFO(CAM_ACTUATOR, "VCM_SET addr 0x%x data 0x%x",
+				reg, reg_setting->reg_setting[i].reg_data);
+	}
+}
+
 static int32_t cam_actuator_i2c_modes_util(
 	struct camera_io_master *io_master_info,
 	struct i2c_settings_list *i2c_list)
 {
 	int32_t rc = 0;
 	uint32_t i, size;
+
+	/* debug: drop every userspace write so the lens stays put */
+	if (vcm_hold)
+		return 0;
+
+	cam_actuator_clear_vcm_pd(i2c_list);
 
 	if (i2c_list->op_code == CAM_SENSOR_I2C_WRITE_RANDOM) {
 		rc = camera_io_dev_write(io_master_info,
@@ -291,10 +720,82 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 	}
 	request_id = apply->request_id % MAX_PER_FRAME_ARRAY;
 
+	act_dbg_ctrl = a_ctrl;
+
 	trace_cam_apply_req("Actuator", apply->request_id);
 
 	CAM_DBG(CAM_ACTUATOR, "Request Id: %lld", apply->request_id);
 	mutex_lock(&(a_ctrl->actuator_mutex));
+	if (vcm_refresh_ms && !delayed_work_pending(&vcm_refresh_work)) {
+		vcm_refresh_ctrl = a_ctrl;
+		schedule_delayed_work(&vcm_refresh_work,
+			msecs_to_jiffies(vcm_refresh_ms));
+	}
+	if (vcm_dump) {
+		int i;
+		for (i = 0; i < 16; i++) {
+			uint32_t val = 0xdead;
+			int rrc = camera_io_dev_read(&a_ctrl->io_master_info,
+				(uint32_t)i, &val,
+				CAMERA_SENSOR_I2C_TYPE_BYTE,
+				CAMERA_SENSOR_I2C_TYPE_BYTE);
+			CAM_INFO(CAM_ACTUATOR, "ACT_DUMP r0x%02x = 0x%02x rc %d",
+				i, val, rrc);
+		}
+		vcm_dump = 0;
+	}
+	if (vcm_rep_dac >= 0) {
+		if (vcm_rep_ctrl >= 0)
+			cam_actuator_write_reg(&a_ctrl->io_master_info, 0x02,
+				(uint32_t)vcm_rep_ctrl & 0xff,
+				CAMERA_SENSOR_I2C_TYPE_BYTE);
+		cam_actuator_write_reg(&a_ctrl->io_master_info,
+			CAM_ACTUATOR_VCM_DAC_REG,
+			cam_actuator_vcm_encode(vcm_rep_dac),
+			CAMERA_SENSOR_I2C_TYPE_WORD);
+	}
+	if (vcm_reg_addr >= 0) {
+		rc = cam_actuator_write_reg(&a_ctrl->io_master_info,
+			(uint32_t)vcm_reg_addr, (uint32_t)vcm_reg_val,
+			vcm_reg_word ? CAMERA_SENSOR_I2C_TYPE_WORD :
+			CAMERA_SENSOR_I2C_TYPE_BYTE);
+		CAM_INFO(CAM_ACTUATOR, "ACT_WR addr 0x%x val 0x%x word %d rc %d",
+			vcm_reg_addr, vcm_reg_val, vcm_reg_word, rc);
+		vcm_reg_addr = -1;
+		rc = 0;
+	}
+	if (vcm_rd_addr >= 0) {
+		uint32_t val = 0xdead;
+		int rrc = camera_io_dev_read(&a_ctrl->io_master_info,
+			(uint32_t)vcm_rd_addr, &val,
+			CAMERA_SENSOR_I2C_TYPE_BYTE,
+			vcm_rd_word ? CAMERA_SENSOR_I2C_TYPE_WORD :
+			CAMERA_SENSOR_I2C_TYPE_BYTE);
+		CAM_INFO(CAM_ACTUATOR, "ACT_RR addr 0x%x val 0x%x rc %d",
+			vcm_rd_addr, val, rrc);
+		vcm_rd_addr = -1;
+	}
+	if (vcm_read >= 0) {
+		cam_actuator_read_dac(&a_ctrl->io_master_info);
+		vcm_read = -1;
+	}
+	if (vcm_hold) {
+		if ((vcm_force_dac >= 0 || vcm_force_raw >= 0) &&
+			(!vcm_dedup ||
+			vcm_force_dac != vcm_last_dac ||
+			vcm_force_raw != vcm_last_raw)) {
+			cam_actuator_direct_dac(&a_ctrl->io_master_info,
+				vcm_force_dac, vcm_ctrl);
+			vcm_last_dac = vcm_force_dac;
+			vcm_last_raw = vcm_force_raw;
+		}
+		goto release_mutex;
+	}
+	if (vcm_force_dac >= 0) {
+		cam_actuator_direct_dac(&a_ctrl->io_master_info,
+			vcm_force_dac, vcm_ctrl);
+		goto release_mutex;
+	}
 	if ((apply->request_id ==
 		a_ctrl->i2c_data.per_frame[request_id].request_id) &&
 		(a_ctrl->i2c_data.per_frame[request_id].is_settings_valid)
@@ -307,6 +808,15 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 				apply->request_id);
 			goto release_mutex;
 		}
+	} else if (vcm_autohold && vcm_last_word >= 0) {
+		vcm_autohold_cnt++;
+		rc = cam_actuator_write_reg(&a_ctrl->io_master_info,
+			CAM_ACTUATOR_VCM_DAC_REG, (uint32_t)vcm_last_word,
+			CAMERA_SENSOR_I2C_TYPE_WORD);
+		if (rc < 0)
+			CAM_ERR(CAM_ACTUATOR,
+				"Failed to hold position %d: %d\n",
+				vcm_last_word, rc);
 	}
 	del_req_id = (request_id +
 		MAX_PER_FRAME_ARRAY - MAX_SYSTEM_PIPELINE_DELAY) %

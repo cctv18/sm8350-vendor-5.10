@@ -1203,6 +1203,7 @@ static int32_t cam_cci_read(struct v4l2_subdev *sd,
 	mutex_unlock(&cci_dev->cci_master_info[master].mutex);
 
 	mutex_lock(&cci_dev->cci_master_info[master].mutex_q[queue]);
+	reinit_completion(&cci_dev->cci_master_info[master].report_q[queue]);
 	/*
 	 * Call validate queue to make sure queue is empty before starting.
 	 * If this call fails, don't proceed with i2c_read call. This is to
@@ -1307,6 +1308,14 @@ static int32_t cam_cci_read(struct v4l2_subdev *sd,
 		goto rel_mutex_q;
 	} else {
 		rc = 0;
+	}
+
+	if (cci_dev->cci_master_info[master].status) {
+		CAM_ERR(CAM_CCI, "ERROR with Slave 0x%x",
+			(c_ctrl->cci_info->sid << 1));
+		rc = -EINVAL;
+		cci_dev->cci_master_info[master].status = 0;
+		goto rel_mutex_q;
 	}
 
 	read_words = cam_io_r_mb(base +
@@ -1636,9 +1645,16 @@ static int32_t cam_cci_read_bytes(struct v4l2_subdev *sd,
 	/*
 	 * To avoid any conflicts due to back to back trigger of
 	 * THRESHOLD irq's, we reinit the threshold wait before
-	 * we load the burst read cmd.
+	 * we load the burst read cmd. The RD_DONE wait has to be
+	 * reinitialised as well: a stale completion left behind by
+	 * a previous transfer (or by the error recovery path) would
+	 * otherwise release the wait before the queue has run and
+	 * the read would return a zero length FIFO.
 	 */
+	mutex_lock(&cci_dev->cci_master_info[master].mutex_q[QUEUE_1]);
+	reinit_completion(&cci_dev->cci_master_info[master].rd_done);
 	reinit_completion(&cci_dev->cci_master_info[master].th_complete);
+	mutex_unlock(&cci_dev->cci_master_info[master].mutex_q[QUEUE_1]);
 
 	CAM_DBG(CAM_CCI, "Bytes to read %u", read_bytes);
 	do {

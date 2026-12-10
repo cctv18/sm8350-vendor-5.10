@@ -48,6 +48,13 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl, int64_t req_id,
 int cam_sensor_apply_request(struct cam_req_mgr_apply_request *apply);
 
 /**
+ * @apply: Req mgr structure for notifying frame skip
+ *
+ * This API notifies that a frame is skipped
+ */
+int cam_sensor_notify_frame_skip(struct cam_req_mgr_apply_request *apply);
+
+/**
  * @flush: Req mgr structure for flushing request
  *
  * This API flushes the request that is mentioned

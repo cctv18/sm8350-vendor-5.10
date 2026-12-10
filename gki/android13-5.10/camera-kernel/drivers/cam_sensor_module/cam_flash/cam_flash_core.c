@@ -12,6 +12,92 @@
 #include "cam_common_util.h"
 #include "cam_packet_util.h"
 
+static uint default_on_timer = 0;
+module_param(default_on_timer, uint, 0644);
+
+/*
+ * The userspace camera stack programs the precise-flash duration to the
+ * length of the pre-flash pulse, which is much shorter than the sensor
+ * integration window used for the still capture.  Cutting the LED
+ * channels at that instant leaves most frames unlit.  flash_on_ms lets
+ * the platform keep the channels conducting for the whole exposure; a
+ * value of 0 keeps the duration requested by userspace.  flash_scale
+ * scales the flash current in percent so that a longer pulse does not
+ * over-expose close subjects.
+ */
+static uint flash_on_ms = 120;
+module_param(flash_on_ms, uint, 0644);
+static uint flash_scale = 10;
+module_param(flash_scale, uint, 0644);
+
+/*
+ * Stretching the pulse over the integration window multiplies the amount
+ * of light that reaches the sensor, so the current has to come down by
+ * the same ratio to keep the exposure the userspace AE converged on.
+ * The reference is a nominal flash pulse; a duration reported by
+ * userspace is only trusted while it is shorter than that.
+ */
+static uint flash_nominal_ms;
+module_param(flash_nominal_ms, uint, 0644);
+
+/*
+ * The pre-flash current reported by userspace is derived from the
+ * preview metering and is far below what the LED needs to illuminate a
+ * still frame on its own: on this platform it arrives as a few
+ * milliamps.  flash_curr_ma overrides it with an absolute current for
+ * the flash channels; zero keeps the value requested by userspace.
+ */
+static uint flash_curr_ma;
+module_param(flash_curr_ma, uint, 0644);
+
+/*
+ * The flash channels have to stay conducting for the whole sensor
+ * integration window, which in dim scenes is longer than the pulse
+ * userspace programs.  flash_hold_ms is the safety window handed to the
+ * LED driver; the explicit switch-off issued after the capture releases
+ * the channels earlier, so the value only bounds a lost request.
+ */
+static uint flash_hold_ms = 200;
+module_param(flash_hold_ms, uint, 0644);
+
+static uint cam_flash_effective_on_ms(struct cam_flash_frame_setting *data)
+{
+	return flash_on_ms ? flash_on_ms : (uint)data->flash_active_time_ms;
+}
+
+static uint cam_flash_compensate(struct cam_flash_frame_setting *data,
+	uint curr, uint max_curr)
+{
+	u64 on_ms = cam_flash_effective_on_ms(data);
+	u64 ref_ms = data->flash_active_time_ms;
+
+	if (flash_curr_ma) {
+		curr = flash_curr_ma;
+		if (max_curr && curr > max_curr)
+			curr = max_curr;
+		return curr;
+	}
+
+	curr = curr * flash_scale / 100;
+
+	if (!on_ms)
+		return curr;
+
+	if (!flash_nominal_ms)
+		return curr;
+
+	if (!ref_ms || ref_ms > flash_nominal_ms)
+		ref_ms = flash_nominal_ms;
+
+	if (on_ms > ref_ms) {
+		curr = (uint)((u64)curr * ref_ms / on_ms);
+		if (!curr)
+			curr = 1;
+	}
+
+	return curr;
+}
+
 int cam_flash_led_prepare(struct led_trigger *trigger, int options,
 	int *max_current, bool is_wled)
 {
@@ -379,6 +465,11 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 		return -EINVAL;
 	}
 
+	CAM_DBG(CAM_FLASH, "op=%d state=%d torch=%u flash=%u req0=%u req1=%u",
+		op, flash_ctrl->flash_state, flash_ctrl->torch_num_sources,
+		flash_ctrl->flash_num_sources, flash_data->led_current_ma[0],
+		flash_data->led_current_ma[1]);
+
 	soc_private = (struct cam_flash_private_soc *)
 		flash_ctrl->soc_info.soc_private;
 
@@ -397,7 +488,8 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 			cam_res_mgr_led_trigger_event(
 				flash_ctrl->torch_trigger[i], curr);
 		}
-	} else if (op == CAMERA_SENSOR_FLASH_OP_FIREHIGH) {
+	} else if ((op == CAMERA_SENSOR_FLASH_OP_FIREHIGH) ||
+		(op == CAMERA_SENSOR_FLASH_OP_FIREDURATION)) {
 		for (i = 0; i < flash_ctrl->flash_num_sources; i++) {
 			if (flash_ctrl->flash_trigger[i]) {
 				max_current = soc_private->flash_max_current[i];
@@ -407,8 +499,14 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 				else
 					curr = max_current;
 			}
-			CAM_DBG(CAM_FLASH, "LED_Flash[%d]: Current: %d",
-				i, curr);
+			curr = cam_flash_compensate(flash_data, curr,
+				max_current);
+			CAM_DBG(CAM_FLASH,
+				"op=%d src=%d req=%u max=%u act_ms=%u on_ms=%u hold_ms=%u out=%u",
+				op, i, flash_data->led_current_ma[i],
+				max_current,
+				(uint)flash_data->flash_active_time_ms,
+				flash_on_ms, flash_hold_ms, curr);
 			cam_res_mgr_led_trigger_event(
 				flash_ctrl->flash_trigger[i], curr);
 		}
@@ -417,10 +515,39 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 		return -EINVAL;
 	}
 
-	if (flash_ctrl->switch_trigger)
+	if (flash_ctrl->switch_trigger) {
+#if IS_ENABLED(CONFIG_LEDS_QTI_FLASH)
+		if (op == CAMERA_SENSOR_FLASH_OP_FIREDURATION ||
+				op == CAMERA_SENSOR_FLASH_OP_FIREHIGH) {
+			struct flash_led_param param;
+			int rc = 0;
+
+			param.off_time_ms = flash_hold_ms ?
+				flash_hold_ms :
+				cam_flash_effective_on_ms(flash_data);
+			/* This is to dynamically change the turn on time */
+			param.on_time_ms = default_on_timer;
+			CAM_DBG(CAM_FLASH,
+				"Precise flash_on time: %llu, flash_off time: %llu",
+				param.on_time_ms, param.off_time_ms);
+			rc = qti_flash_led_set_param(
+				flash_ctrl->switch_trigger, param);
+			if (rc) {
+				CAM_ERR(CAM_FLASH,
+					"LED set param fail rc= %d", rc);
+				return rc;
+			}
+		}
+#else
+		if (op == CAMERA_SENSOR_FLASH_OP_FIREDURATION) {
+			CAM_ERR(CAM_FLASH, "FIREDURATION op not supported");
+			return -EINVAL;
+		}
+#endif
 		cam_res_mgr_led_trigger_event(
 			flash_ctrl->switch_trigger,
 			(enum led_brightness)LED_SWITCH_ON);
+	}
 
 	return 0;
 }
@@ -500,6 +627,30 @@ static int cam_flash_high(
 		CAMERA_SENSOR_FLASH_OP_FIREHIGH);
 	if (rc)
 		CAM_ERR(CAM_FLASH, "Fire Flash Failed: %d", rc);
+
+	return rc;
+}
+
+static int cam_flash_duration(struct cam_flash_ctrl *fctrl,
+	struct cam_flash_frame_setting *flash_data)
+{
+	int i = 0, rc = 0;
+
+	if (!flash_data) {
+		CAM_ERR(CAM_FLASH, "Flash Data NULL");
+		return -EINVAL;
+	}
+
+	for (i = 0; i < fctrl->torch_num_sources; i++)
+		if (fctrl->torch_trigger[i])
+			cam_res_mgr_led_trigger_event(
+				fctrl->torch_trigger[i],
+				LED_OFF);
+
+	rc = cam_flash_ops(fctrl, flash_data,
+		CAMERA_SENSOR_FLASH_OP_FIREDURATION);
+	if (rc)
+		CAM_ERR(CAM_FLASH, "Fire PreciseFlash Failed: %d", rc);
 
 	return rc;
 }
@@ -896,6 +1047,18 @@ int cam_flash_pmic_apply_setting(struct cam_flash_ctrl *fctrl,
 				CAM_ERR(CAM_FLASH,
 					"Flash off failed %d", rc);
 				goto apply_setting_err;
+			}
+		} else if ((flash_data->opcode ==
+			CAMERA_SENSOR_FLASH_OP_FIREDURATION) &&
+			(flash_data->cmn_attr.is_settings_valid) &&
+			(flash_data->cmn_attr.request_id == req_id)) {
+			if (fctrl->flash_state == CAM_FLASH_STATE_START) {
+				rc = cam_flash_duration(fctrl, flash_data);
+				if (rc) {
+					CAM_ERR(CAM_FLASH,
+						"PreciseFlash op failed:%d", rc);
+					goto apply_setting_err;
+				}
 			}
 		} else if (flash_data->opcode == CAM_PKT_NOP_OPCODE) {
 			CAM_DBG(CAM_FLASH, "NOP Packet");
@@ -1565,6 +1728,17 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 
 			if (flash_data->opcode == CAMERA_SENSOR_FLASH_OP_OFF)
 				add_req.skip_before_applying |= SKIP_NEXT_FRAME;
+
+			if (flash_data->opcode ==
+				CAMERA_SENSOR_FLASH_OP_FIREDURATION) {
+				/* Active time for the preflash */
+				flash_data->flash_active_time_ms =
+					(flash_operation_info->time_on_duration_ns)
+						/ 1000000;
+				CAM_DBG(CAM_FLASH,
+					"PRECISE FLASH: active_time: %llu",
+					flash_data->flash_active_time_ms);
+			}
 		}
 		break;
 		default:

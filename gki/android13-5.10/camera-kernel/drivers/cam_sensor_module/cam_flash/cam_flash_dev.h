@@ -117,6 +117,7 @@ struct cam_flash_init_packet {
  * @led_off_delay_ms : LED off time in milisec
  * @opcode           : Command buffer opcode
  * @led_current_ma[] : LED current array in miliamps
+ * @flash_active_time_ms : Flash on time for precise flash, in milisec
  *
  */
 struct cam_flash_frame_setting {
@@ -126,6 +127,7 @@ struct cam_flash_frame_setting {
 	uint16_t                     led_off_delay_ms;
 	int8_t                       opcode;
 	uint32_t                     led_current_ma[CAM_FLASH_MAX_LED_TRIGGERS];
+	uint64_t                     flash_active_time_ms;
 };
 
 /**
