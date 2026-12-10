@@ -15,6 +15,8 @@
 
 /* Number of times to retry while polling */
 #define CAM_CPAS_POLL_RETRY_CNT 5
+/* Number of times to retry while polling camnoc qchannel status */
+#define CAM_CPAS_POLL_QH_RETRY_CNT 50
 /* Minimum usecs to sleep while polling */
 #define CAM_CPAS_POLL_MIN_USECS 200
 /* Maximum usecs to sleep while polling */

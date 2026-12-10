@@ -161,6 +161,9 @@ struct cam_camnoc_specific {
 	struct cam_cpas_reg safe_lut;
 	struct cam_cpas_reg ubwc_ctl;
 	struct cam_cpas_reg flag_out_set0_low;
+	struct cam_cpas_reg qosgen_mainctl;
+	struct cam_cpas_reg qosgen_shaping_low;
+	struct cam_cpas_reg qosgen_shaping_high;
 };
 
 /**
@@ -290,6 +293,18 @@ struct cam_cpas_work_payload {
 	uint32_t irq_data;
 	ktime_t workq_scheduled_ts;
 	struct work_struct work;
+};
+
+/**
+ * struct cam_cpas_camnoc_qchannel : Cpas camnoc qchannel info
+ *
+ * @qchannel_ctrl: offset to configure to control camnoc qchannel interface
+ * @qchannel_status: offset to read camnoc qchannel interface status
+ *
+ */
+struct cam_cpas_camnoc_qchannel {
+	uint32_t qchannel_ctrl;
+	uint32_t qchannel_status;
 };
 
 #endif /* _CAM_CPASTOP_HW_H_ */
