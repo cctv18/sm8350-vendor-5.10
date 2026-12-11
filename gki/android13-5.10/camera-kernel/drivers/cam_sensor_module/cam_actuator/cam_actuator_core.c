@@ -209,6 +209,14 @@ static int vcm_force_dac = -1;
 module_param(vcm_force_dac, int, 0644);
 static int vcm_force_raw = -1;
 module_param(vcm_force_raw, int, 0644);
+/*
+ * Bring-up override target.  The platform instantiates more than one
+ * actuator, so a global force value would program the wrong lens.  A
+ * negative value keeps the override global, otherwise only the actuator
+ * whose soc_info.index matches is driven by the force/hold paths.
+ */
+static int vcm_force_idx = -1;
+module_param(vcm_force_idx, int, 0644);
 static int vcm_dbg;
 module_param(vcm_dbg, int, 0644);
 static int vcm_read = -1;
@@ -289,15 +297,13 @@ static bool vcm_ramp_pending;
  * travel actually usable by the module.  The destination range may run in
  * either direction, which is what a mirrored lens needs.
  *
- * This module is in focus for every code between roughly 96 and 512, with
- * the centre of that plateau at 384, while the tuning data sweeps 354..873
- * and therefore spends most of its search outside the sharp region.  The
- * defaults below compress the whole tuning range into 340..430, the middle
- * of the plateau, so that the autofocus search stays inside the sharp region
- * and any converged position is in focus.  A wide plateau also means the
- * loop has little contrast to discriminate on, which is exactly what makes
- * the mapping safe here: a narrower window would starve the search of the
- * gradient it needs and it would stop on a random edge of the window.
+ * The GT9764 tuning data covers 354..873 while the driver DAC spans the
+ * full 10-bit range.  A full resolution focus sweep against fixed near and
+ * far targets shows code 0 is the far stop and code 1023 is the near stop.
+ * Driving the tuning values directly therefore uses only a fraction of the
+ * mechanical travel and leaves close subjects soft.  Spread the delivered
+ * range over the complete 0..1023 stroke so the whole actuator travel is
+ * available to the AF algorithm.
  */
 static int vcm_map_en = 1;
 module_param(vcm_map_en, int, 0644);
@@ -305,25 +311,18 @@ static int vcm_map_lo = 354;
 module_param(vcm_map_lo, int, 0644);
 static int vcm_map_hi = 873;
 module_param(vcm_map_hi, int, 0644);
-static int vcm_map_dlo = 340;
+static int vcm_map_dlo = 0;
 module_param(vcm_map_dlo, int, 0644);
-static int vcm_map_dhi = 430;
+static int vcm_map_dhi = 1023;
 module_param(vcm_map_dhi, int, 0644);
 
 /*
- * The part is a DW9768 style voice coil driver: register 0x03 carries
- * D[9:2] and register 0x04 carries D[1:0] in its upper two bits, so the
- * ten bit code travels as one 16 bit word.  The tuning data already uses
- * that packing (0x8480 is code 530), which means the word read from
- * userspace has to be decoded into a code and re-encoded on the way out.
- * Treating the word as a plain code silently truncates every request to
- * the low four bits and the lens barely moves.
- */
-/*
- * Some tuning streams ship the position already packed the way a DW9768
- * expects (0x03 = D[9:2], 0x04 = D[1:0] << 6), others simply write the
- * ten bit code as a big endian word.  The stream used by this module is
- * the plain form, so the repacking stays opt-in.
+ * The GT9764 exposes a 10-bit DAC through register 0x03.  The tuning
+ * stream used by this module writes the code as a big-endian 16-bit
+ * word, so the default encode is a plain identity.  Some DW9768-style
+ * streams pack D[9:2] in the high byte and D[1:0] in bits 7:6 of the
+ * low byte; vcm_pack_dw9768 keeps that format available for modules
+ * that need it.
  */
 static int vcm_pack_dw9768 = 0;
 module_param(vcm_pack_dw9768, int, 0644);
@@ -341,6 +340,17 @@ static uint32_t cam_actuator_vcm_encode(int code)
 		return (uint32_t)code;
 
 	return (uint32_t)(((code >> 2) << 8) | ((code & 0x3) << 6));
+}
+
+static bool cam_actuator_vcm_is_target(struct cam_actuator_ctrl_t *a_ctrl)
+{
+	if (!a_ctrl)
+		return false;
+
+	if (vcm_force_idx < 0)
+		return true;
+
+	return vcm_force_idx == (int)a_ctrl->soc_info.index;
 }
 
 static int cam_actuator_vcm_remap(int code)
@@ -392,6 +402,7 @@ static void cam_actuator_direct_dac(struct camera_io_master *io, int dac, int ct
 	int rc = 0, rc2 = 0;
 
 	int act_idx = act_dbg_ctrl ? act_dbg_ctrl->soc_info.index : -1;
+	int act_master = act_dbg_ctrl ? act_dbg_ctrl->cci_i2c_master : -1;
 
 	if (!io)
 		return;
@@ -420,10 +431,10 @@ static void cam_actuator_direct_dac(struct camera_io_master *io, int dac, int ct
 		vcm_cur_dac = dac;
 
 	CAM_INFO(CAM_ACTUATOR,
-		"ACT_DAC dac %d ctrl %d rc %d/%d sid 0x%x idx %d",
+		"ACT_DAC dac %d ctrl %d rc %d/%d sid 0x%x idx %d master %d",
 		dac, ctrl, rc, rc2,
 		io->cci_client ? io->cci_client->sid : 0,
-		act_idx);
+		act_idx, act_master);
 }
 
 /*
@@ -478,11 +489,13 @@ static void cam_actuator_read_dac(struct camera_io_master *io)
 		dac, rc, cam_actuator_vcm_decode(dac), ctl, rc2);
 }
 
-static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
+static void cam_actuator_clear_vcm_pd(struct cam_actuator_ctrl_t *a_ctrl,
+	struct i2c_settings_list *i2c_list)
 {
 	struct cam_sensor_i2c_reg_setting *reg_setting =
 		&i2c_list->i2c_settings;
 	uint32_t i;
+	bool target = cam_actuator_vcm_is_target(a_ctrl);
 
 	if (i2c_list->op_code != CAM_SENSOR_I2C_WRITE_RANDOM &&
 		i2c_list->op_code != CAM_SENSOR_I2C_WRITE_SEQ &&
@@ -492,7 +505,7 @@ static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
 	for (i = 0; i < reg_setting->size; i++) {
 		uint32_t reg = reg_setting->reg_setting[i].reg_addr;
 
-		if (vcm_fix_ctrl >= 0 && reg == 0x02) {
+		if (target && vcm_fix_ctrl >= 0 && reg == 0x02) {
 			reg_setting->reg_setting[i].reg_data =
 				(uint32_t)vcm_fix_ctrl & 0xff;
 			goto trace;
@@ -516,7 +529,7 @@ static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
 		 * reaches the i2c layer, so the held code has to be substituted
 		 * instead of simply skipping the override below.
 		 */
-		if (vcm_hold) {
+		if (target && vcm_hold) {
 			if (vcm_cur_dac >= 0)
 				reg_setting->reg_setting[i].reg_data =
 					cam_actuator_vcm_encode(vcm_cur_dac);
@@ -530,7 +543,7 @@ static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
 		 * sees a single settle instead of a full-rate ping-pong that is
 		 * both audible and slow to damp.
 		 */
-		if (vcm_ramp_us) {
+		if (target && vcm_ramp_us) {
 			ktime_t now = ktime_get();
 			if (now - vcm_ramp_ts < vcm_ramp_us * 1000) {
 				vcm_ramp_dac = cam_actuator_vcm_decode(
@@ -542,13 +555,13 @@ static void cam_actuator_clear_vcm_pd(struct i2c_settings_list *i2c_list)
 			vcm_ramp_pending = false;
 		}
 
-		if (vcm_force_raw >= 0) {
+		if (target && vcm_force_raw >= 0) {
 			reg_setting->reg_setting[i].reg_data =
 				(uint32_t)vcm_force_raw & 0xffff;
-		} else if (vcm_force_dac >= 0) {
+		} else if (target && vcm_force_dac >= 0) {
 			reg_setting->reg_setting[i].reg_data =
 				cam_actuator_vcm_encode(vcm_force_dac);
-		} else if (vcm_map_en || vcm_dac_invert) {
+		} else if (target && (vcm_map_en || vcm_dac_invert)) {
 			int code = cam_actuator_vcm_decode(
 				reg_setting->reg_setting[i].reg_data);
 
@@ -570,16 +583,17 @@ trace:
 
 static int32_t cam_actuator_i2c_modes_util(
 	struct camera_io_master *io_master_info,
+	struct cam_actuator_ctrl_t *a_ctrl,
 	struct i2c_settings_list *i2c_list)
 {
 	int32_t rc = 0;
 	uint32_t i, size;
 
 	/* debug: drop every userspace write so the lens stays put */
-	if (vcm_hold)
+	if (vcm_hold && cam_actuator_vcm_is_target(a_ctrl))
 		return 0;
 
-	cam_actuator_clear_vcm_pd(i2c_list);
+	cam_actuator_clear_vcm_pd(a_ctrl, i2c_list);
 
 	if (i2c_list->op_code == CAM_SENSOR_I2C_WRITE_RANDOM) {
 		rc = camera_io_dev_write(io_master_info,
@@ -687,6 +701,7 @@ int32_t cam_actuator_apply_settings(struct cam_actuator_ctrl_t *a_ctrl,
 		&(i2c_set->list_head), list) {
 		rc = cam_actuator_i2c_modes_util(
 			&(a_ctrl->io_master_info),
+			a_ctrl,
 			i2c_list);
 		if (rc < 0) {
 			CAM_ERR(CAM_ACTUATOR,
@@ -706,6 +721,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 {
 	int32_t rc = 0, request_id, del_req_id;
 	struct cam_actuator_ctrl_t *a_ctrl = NULL;
+	bool force_this;
 
 	if (!apply) {
 		CAM_ERR(CAM_ACTUATOR, "Invalid Input Args");
@@ -721,17 +737,19 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 	request_id = apply->request_id % MAX_PER_FRAME_ARRAY;
 
 	act_dbg_ctrl = a_ctrl;
+	force_this = cam_actuator_vcm_is_target(a_ctrl);
 
 	trace_cam_apply_req("Actuator", apply->request_id);
 
 	CAM_DBG(CAM_ACTUATOR, "Request Id: %lld", apply->request_id);
 	mutex_lock(&(a_ctrl->actuator_mutex));
-	if (vcm_refresh_ms && !delayed_work_pending(&vcm_refresh_work)) {
+	if (force_this && vcm_refresh_ms &&
+		!delayed_work_pending(&vcm_refresh_work)) {
 		vcm_refresh_ctrl = a_ctrl;
 		schedule_delayed_work(&vcm_refresh_work,
 			msecs_to_jiffies(vcm_refresh_ms));
 	}
-	if (vcm_dump) {
+	if (force_this && vcm_dump) {
 		int i;
 		for (i = 0; i < 16; i++) {
 			uint32_t val = 0xdead;
@@ -744,7 +762,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 		}
 		vcm_dump = 0;
 	}
-	if (vcm_rep_dac >= 0) {
+	if (force_this && vcm_rep_dac >= 0) {
 		if (vcm_rep_ctrl >= 0)
 			cam_actuator_write_reg(&a_ctrl->io_master_info, 0x02,
 				(uint32_t)vcm_rep_ctrl & 0xff,
@@ -754,7 +772,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 			cam_actuator_vcm_encode(vcm_rep_dac),
 			CAMERA_SENSOR_I2C_TYPE_WORD);
 	}
-	if (vcm_reg_addr >= 0) {
+	if (force_this && vcm_reg_addr >= 0) {
 		rc = cam_actuator_write_reg(&a_ctrl->io_master_info,
 			(uint32_t)vcm_reg_addr, (uint32_t)vcm_reg_val,
 			vcm_reg_word ? CAMERA_SENSOR_I2C_TYPE_WORD :
@@ -764,7 +782,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 		vcm_reg_addr = -1;
 		rc = 0;
 	}
-	if (vcm_rd_addr >= 0) {
+	if (force_this && vcm_rd_addr >= 0) {
 		uint32_t val = 0xdead;
 		int rrc = camera_io_dev_read(&a_ctrl->io_master_info,
 			(uint32_t)vcm_rd_addr, &val,
@@ -775,11 +793,11 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 			vcm_rd_addr, val, rrc);
 		vcm_rd_addr = -1;
 	}
-	if (vcm_read >= 0) {
+	if (force_this && vcm_read >= 0) {
 		cam_actuator_read_dac(&a_ctrl->io_master_info);
 		vcm_read = -1;
 	}
-	if (vcm_hold) {
+	if (force_this && vcm_hold) {
 		if ((vcm_force_dac >= 0 || vcm_force_raw >= 0) &&
 			(!vcm_dedup ||
 			vcm_force_dac != vcm_last_dac ||
@@ -791,7 +809,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 		}
 		goto release_mutex;
 	}
-	if (vcm_force_dac >= 0) {
+	if (force_this && vcm_force_dac >= 0) {
 		cam_actuator_direct_dac(&a_ctrl->io_master_info,
 			vcm_force_dac, vcm_ctrl);
 		goto release_mutex;
