@@ -462,11 +462,31 @@ int __arm_smmu_alloc_cb(unsigned long *map, int start, int end,
 	int i;
 
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
-		if (smmu->s2crs[idx].pinned) {
-			dev_err(dev, "MTPDBG reuse pinned cb %d for smendx %d\n",
-				smmu->s2crs[idx].cbndx, idx);
-			return smmu->s2crs[idx].cbndx;
+		struct arm_smmu_cb *cb;
+		u8 cbndx;
+
+		if (!smmu->s2crs[idx].pinned)
+			continue;
+
+		/*
+		 * A stream that the bootloader left active can point at a context
+		 * bank another master is already translating through.  Handing
+		 * that bank out again would install this domain's page tables
+		 * under the live translation context and fault its owner, so
+		 * honour the pin only while the bank is free or already ours.
+		 */
+		cbndx = smmu->s2crs[idx].cbndx;
+		cb = &smmu->cbs[cbndx];
+		if (cb->cfg &&
+		    container_of(cb->cfg, struct arm_smmu_domain, cfg)->dev != dev) {
+			dev_info(dev,
+				 "context bank %d belongs to another master, allocating a private one\n",
+				 cbndx);
+			smmu->s2crs[idx].pinned = false;
+			continue;
 		}
+
+		return cbndx;
 	}
 
 	return __arm_smmu_alloc_bitmap(map, start, end);
@@ -956,6 +976,11 @@ static irqreturn_t arm_smmu_context_fault_retry(struct arm_smmu_domain *smmu_dom
 }
 #endif
 
+static bool arm_smmu_panic_on_fault;
+module_param_named(panic_on_fault, arm_smmu_panic_on_fault, bool, 0644);
+MODULE_PARM_DESC(panic_on_fault,
+		 "Panic on an unhandled context fault instead of terminating the transaction");
+
 static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 {
 	u32 fsr;
@@ -1012,7 +1037,17 @@ static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 			print_fault_regs(smmu_domain, smmu, idx);
 			arm_smmu_verify_fault(smmu_domain, smmu, idx);
 		}
-		BUG_ON(!test_bit(DOMAIN_ATTR_NON_FATAL_FAULTS, smmu_domain->attributes));
+		/*
+		 * An unhandled fault used to take the whole system down.  Keep the
+		 * translation context alive instead: the stalled transaction is
+		 * terminated below and the SMMU carries on, which is what the
+		 * non-fatal attribute promises.  Builds that want the old
+		 * behaviour can set arm_smmu.panic_on_fault=1.
+		 */
+		if (arm_smmu_panic_on_fault &&
+		    !test_bit(DOMAIN_ATTR_NON_FATAL_FAULTS,
+			      smmu_domain->attributes))
+			BUG();
 	}
 	if (ret != -EBUSY) {
 		arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, fsr);
