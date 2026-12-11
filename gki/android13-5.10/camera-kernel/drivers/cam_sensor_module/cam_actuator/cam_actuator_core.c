@@ -297,15 +297,14 @@ static bool vcm_ramp_pending;
  * travel actually usable by the module.  The destination range may run in
  * either direction, which is what a mirrored lens needs.
  *
- * The GT9764 tuning data covers 354..873 while the driver DAC spans the
- * full 10-bit range.  A full resolution focus sweep against fixed near and
- * far targets shows code 0 is the far stop and code 1023 is the near stop.
- * Driving the tuning values directly therefore uses only a fraction of the
- * mechanical travel and leaves close subjects soft.  Spread the delivered
- * range over the complete 0..1023 stroke so the whole actuator travel is
- * available to the AF algorithm.
+ * Bring-up experiment, disabled by default.  The sensor module blob already
+ * carries the factory mapping, so rewriting the codes here desynchronises
+ * the AF loop: the tuner keeps its own position state while the coil is
+ * driven to a different code, the focus value curve stays flat and CAF
+ * parks at the end of the sweep.  Keep the factory codes untouched unless
+ * a module is explicitly calibrated for a different stroke.
  */
-static int vcm_map_en = 1;
+static int vcm_map_en;
 module_param(vcm_map_en, int, 0644);
 static int vcm_map_lo = 354;
 module_param(vcm_map_lo, int, 0644);
@@ -529,7 +528,8 @@ static void cam_actuator_clear_vcm_pd(struct cam_actuator_ctrl_t *a_ctrl,
 		 * reaches the i2c layer, so the held code has to be substituted
 		 * instead of simply skipping the override below.
 		 */
-		if (target && vcm_hold) {
+		if (target && vcm_hold &&
+			reg_setting->data_type == CAMERA_SENSOR_I2C_TYPE_WORD) {
 			if (vcm_cur_dac >= 0)
 				reg_setting->reg_setting[i].reg_data =
 					cam_actuator_vcm_encode(vcm_cur_dac);
@@ -555,13 +555,16 @@ static void cam_actuator_clear_vcm_pd(struct cam_actuator_ctrl_t *a_ctrl,
 			vcm_ramp_pending = false;
 		}
 
-		if (target && vcm_force_raw >= 0) {
+		if (target && vcm_force_raw >= 0 &&
+			reg_setting->data_type == CAMERA_SENSOR_I2C_TYPE_WORD) {
 			reg_setting->reg_setting[i].reg_data =
 				(uint32_t)vcm_force_raw & 0xffff;
-		} else if (target && vcm_force_dac >= 0) {
+		} else if (target && vcm_force_dac >= 0 &&
+			reg_setting->data_type == CAMERA_SENSOR_I2C_TYPE_WORD) {
 			reg_setting->reg_setting[i].reg_data =
 				cam_actuator_vcm_encode(vcm_force_dac);
-		} else if (target && (vcm_map_en || vcm_dac_invert)) {
+		} else if (target && (vcm_map_en || vcm_dac_invert) &&
+			reg_setting->data_type == CAMERA_SENSOR_I2C_TYPE_WORD) {
 			int code = cam_actuator_vcm_decode(
 				reg_setting->reg_setting[i].reg_data);
 
