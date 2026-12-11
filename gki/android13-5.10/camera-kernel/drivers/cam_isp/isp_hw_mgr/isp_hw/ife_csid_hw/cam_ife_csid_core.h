@@ -627,6 +627,7 @@ struct cam_ife_csid_hw {
 	uint32_t                         irq_debug_cnt;
 	uint32_t                         error_irq_count;
 	uint32_t                         device_enabled;
+	uint32_t                         active_path_cnt;
 	spinlock_t                       lock_state;
 	uint32_t                         binning_enable;
 	uint32_t                         binning_supported;

@@ -1272,6 +1272,7 @@ static int cam_ife_csid_enable_hw(struct cam_ife_csid_hw  *csid_hw)
 	spin_lock_irqsave(&csid_hw->lock_state, flags);
 	csid_hw->fatal_err_detected = false;
 	csid_hw->device_enabled = 1;
+	csid_hw->active_path_cnt = 0;
 	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
 	cam_tasklet_start(csid_hw->tasklet);
 
@@ -1328,6 +1329,7 @@ static int cam_ife_csid_disable_hw(struct cam_ife_csid_hw *csid_hw)
 	cam_tasklet_stop(csid_hw->tasklet);
 	spin_lock_irqsave(&csid_hw->lock_state, flags);
 	csid_hw->device_enabled = 0;
+	csid_hw->active_path_cnt = 0;
 	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
 	csid_hw->hw_info->hw_state = CAM_HW_STATE_POWER_DOWN;
 	csid_hw->error_irq_count = 0;
@@ -1951,6 +1953,7 @@ static int cam_ife_csid_enable_pxl_path(
 	const struct cam_ife_csid_pxl_reg_offset *pxl_reg = NULL;
 	bool                                      is_ipp;
 	uint32_t                                  val = 0;
+	unsigned long                             flags;
 
 	path_data = (struct cam_ife_csid_path_cfg   *) res->res_priv;
 	csid_reg = csid_hw->csid_info->csid_reg;
@@ -2030,6 +2033,10 @@ static int cam_ife_csid_enable_pxl_path(
 
 	res->res_state = CAM_ISP_RESOURCE_STATE_STREAMING;
 
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	csid_hw->active_path_cnt++;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
+
 	return 0;
 }
 
@@ -2045,6 +2052,7 @@ static int cam_ife_csid_disable_pxl_path(
 	struct cam_ife_csid_path_cfg               *path_data;
 	const struct cam_ife_csid_pxl_reg_offset   *pxl_reg;
 	bool                                        is_ipp;
+	unsigned long                               flags;
 
 	path_data = (struct cam_ife_csid_path_cfg   *) res->res_priv;
 	csid_reg = csid_hw->csid_info->csid_reg;
@@ -2122,6 +2130,11 @@ static int cam_ife_csid_disable_pxl_path(
 		cam_io_w_mb(val, soc_info->reg_map[0].mem_base +
 			pxl_reg->csid_pxl_ctrl_addr);
 	}
+
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	if (csid_hw->active_path_cnt)
+		csid_hw->active_path_cnt--;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
 
 	return rc;
 }
@@ -2581,6 +2594,7 @@ static int cam_ife_csid_enable_rdi_path(
 	const struct cam_ife_csid_reg_offset      *csid_reg;
 	struct cam_hw_soc_info                    *soc_info;
 	uint32_t id, val;
+	unsigned long flags;
 
 	csid_reg = csid_hw->csid_info->csid_reg;
 	soc_info = &csid_hw->hw_info->soc_info;
@@ -2620,6 +2634,10 @@ static int cam_ife_csid_enable_rdi_path(
 
 	res->res_state = CAM_ISP_RESOURCE_STATE_STREAMING;
 
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	csid_hw->active_path_cnt++;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
+
 	return 0;
 }
 
@@ -2630,6 +2648,7 @@ static int cam_ife_csid_enable_udi_path(
 	const struct cam_ife_csid_reg_offset      *csid_reg;
 	struct cam_hw_soc_info                    *soc_info;
 	uint32_t id, val;
+	unsigned long flags;
 
 	csid_reg = csid_hw->csid_info->csid_reg;
 	soc_info = &csid_hw->hw_info->soc_info;
@@ -2671,6 +2690,10 @@ static int cam_ife_csid_enable_udi_path(
 
 	res->res_state = CAM_ISP_RESOURCE_STATE_STREAMING;
 
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	csid_hw->active_path_cnt++;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
+
 	return 0;
 }
 
@@ -2683,6 +2706,7 @@ static int cam_ife_csid_disable_rdi_path(
 	uint32_t id, val = 0;
 	const struct cam_ife_csid_reg_offset       *csid_reg;
 	struct cam_hw_soc_info                     *soc_info;
+	unsigned long                              flags;
 
 	csid_reg = csid_hw->csid_info->csid_reg;
 	soc_info = &csid_hw->hw_info->soc_info;
@@ -2733,6 +2757,11 @@ static int cam_ife_csid_disable_rdi_path(
 	cam_io_w_mb(val, soc_info->reg_map[0].mem_base +
 		csid_reg->rdi_reg[id]->csid_rdi_ctrl_addr);
 
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	if (csid_hw->active_path_cnt)
+		csid_hw->active_path_cnt--;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
+
 	return rc;
 }
 
@@ -2745,6 +2774,7 @@ static int cam_ife_csid_disable_udi_path(
 	uint32_t id, val = 0;
 	const struct cam_ife_csid_reg_offset       *csid_reg;
 	struct cam_hw_soc_info                     *soc_info;
+	unsigned long                              flags;
 
 	csid_reg = csid_hw->csid_info->csid_reg;
 	soc_info = &csid_hw->hw_info->soc_info;
@@ -2795,6 +2825,11 @@ static int cam_ife_csid_disable_udi_path(
 	val |= stop_cmd;
 	cam_io_w_mb(val, soc_info->reg_map[0].mem_base +
 		csid_reg->udi_reg[id]->csid_udi_ctrl_addr);
+
+	spin_lock_irqsave(&csid_hw->lock_state, flags);
+	if (csid_hw->active_path_cnt)
+		csid_hw->active_path_cnt--;
+	spin_unlock_irqrestore(&csid_hw->lock_state, flags);
 
 	return rc;
 }
@@ -4216,7 +4251,7 @@ irqreturn_t cam_ife_csid_irq(int irq_num, void *data)
 	}
 
 	spin_lock_irqsave(&csid_hw->lock_state, flags);
-	if (csid_hw->device_enabled == 1) {
+	if (csid_hw->device_enabled == 1 && csid_hw->active_path_cnt > 0) {
 		if (irq_status[CAM_IFE_CSID_IRQ_REG_RX] &
 			CSID_CSI2_RX_ERROR_LANE0_FIFO_OVERFLOW) {
 			CAM_ERR_RATE_LIMIT(CAM_ISP, "CSID:%d lane 0 over flow",
