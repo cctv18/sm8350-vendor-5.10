@@ -1253,6 +1253,7 @@ static int add_syncpoints_compat(struct kgsl_device *device,
  *   0: All data fields are empty (nothing to do)
  *   1: All list information is valid
  */
+
 static int _verify_input_list(unsigned int count, void __user *ptr,
 		unsigned int size)
 {
@@ -1265,6 +1266,31 @@ static int _verify_input_list(unsigned int count, void __user *ptr,
 		return -EINVAL;
 
 	return 1;
+}
+
+/*
+ * kgsl_drawobj_copy_from_user() - Copy a draw object from user space
+ * @dest: Kernel buffer to copy into
+ * @src: User pointer to the source structure
+ * @ksize: Size of the kernel structure
+ * @usize: Size supplied by user space
+ *
+ * Older Adreno user space clients pass the total size of a command list
+ * instead of the size of one object, and may describe objects with
+ * structures larger than the kernel defines.  Copy the part the kernel
+ * understands and zero the remainder, matching the tolerance of the
+ * original KGSL interface.
+ */
+static int kgsl_drawobj_copy_from_user(void *dest, void __user *src,
+		size_t ksize, unsigned int usize)
+{
+	size_t copy = min(ksize, (size_t)usize);
+
+	memset(dest, 0, ksize);
+	if (!copy)
+		return -EINVAL;
+
+	return copy_from_user(dest, src, copy) ? -EFAULT : 0;
 }
 
 int kgsl_drawobj_cmd_add_ibdesc_list(struct kgsl_device *device,
@@ -1378,8 +1404,11 @@ int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
-			return -EFAULT;
+		memset(&obj, 0, sizeof(obj));
+
+		ret = kgsl_drawobj_copy_from_user(&obj, ptr, sizeof(obj), size);
+		if (ret)
+			return ret;
 
 		/* Sanity check the flags */
 		if (!(obj.flags & CMDLIST_FLAGS)) {
@@ -1417,8 +1446,11 @@ int kgsl_drawobj_cmd_add_memlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
-			return -EFAULT;
+		memset(&obj, 0, sizeof(obj));
+
+		ret = kgsl_drawobj_copy_from_user(&obj, ptr, sizeof(obj), size);
+		if (ret)
+			return ret;
 
 		if (!(obj.flags & KGSL_OBJLIST_MEMOBJ)) {
 			dev_err(device->dev,
@@ -1495,8 +1527,12 @@ int kgsl_drawobj_sync_add_synclist(struct kgsl_device *device,
 		return -ENOMEM;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&syncpoint, sizeof(syncpoint), ptr, size))
-			return -EFAULT;
+		memset(&syncpoint, 0, sizeof(syncpoint));
+
+		ret = kgsl_drawobj_copy_from_user(&syncpoint, ptr,
+				sizeof(syncpoint), size);
+		if (ret)
+			return ret;
 
 		sync.type = syncpoint.type;
 		sync.priv = u64_to_user_ptr(syncpoint.priv);
