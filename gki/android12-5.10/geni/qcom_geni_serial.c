@@ -1350,7 +1350,8 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	bool console = false;
 	struct uart_driver *drv;
 
-	if (of_device_is_compatible(pdev->dev.of_node, "qcom,geni-debug-uart"))
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,geni-debug-uart") ||
+	    of_device_is_compatible(pdev->dev.of_node, "qcom,msm-geni-console"))
 		console = true;
 
 	if (console) {
@@ -1375,7 +1376,23 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	uport->dev = &pdev->dev;
 	port->se.dev = &pdev->dev;
 	port->se.wrapper = dev_get_drvdata(pdev->dev.parent);
+	if (!port->se.wrapper) {
+		struct device_node *np;
+		struct platform_device *wpdev;
+
+		np = of_parse_phandle(pdev->dev.of_node, "qcom,wrapper-core", 0);
+		if (np) {
+			wpdev = of_find_device_by_node(np);
+			if (wpdev)
+				port->se.wrapper = dev_get_drvdata(&wpdev->dev);
+			of_node_put(np);
+		}
+		if (!port->se.wrapper)
+			return -EPROBE_DEFER;
+	}
 	port->se.clk = devm_clk_get(&pdev->dev, "se");
+	if (IS_ERR(port->se.clk) && PTR_ERR(port->se.clk) == -ENOENT)
+		port->se.clk = devm_clk_get(&pdev->dev, "se-clk");
 	if (IS_ERR(port->se.clk)) {
 		ret = PTR_ERR(port->se.clk);
 		dev_err(&pdev->dev, "Err getting SE Core clk %d\n", ret);
@@ -1431,6 +1448,8 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 		port->cts_rts_swap = true;
 
 	port->se.opp_table = dev_pm_opp_set_clkname(&pdev->dev, "se");
+	if (IS_ERR(port->se.opp_table) && PTR_ERR(port->se.opp_table) == -ENOENT)
+		port->se.opp_table = dev_pm_opp_set_clkname(&pdev->dev, "se-clk");
 	if (IS_ERR(port->se.opp_table))
 		return PTR_ERR(port->se.opp_table);
 	/* OPP table is optional */
@@ -1531,6 +1550,8 @@ static const struct dev_pm_ops qcom_geni_serial_pm_ops = {
 static const struct of_device_id qcom_geni_serial_match_table[] = {
 	{ .compatible = "qcom,geni-debug-uart", },
 	{ .compatible = "qcom,geni-uart", },
+	{ .compatible = "qcom,msm-geni-console", },
+	{ .compatible = "qcom,msm-geni-serial-hs", },
 	{}
 };
 MODULE_DEVICE_TABLE(of, qcom_geni_serial_match_table);

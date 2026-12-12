@@ -90,6 +90,9 @@ struct geni_wrapper {
 	struct device *dev;
 	void __iomem *base;
 	struct clk_bulk_data ahb_clks[NUM_AHB_CLKS];
+	unsigned int num_ahb_clks;
+	struct clk *core_clk;
+	struct clk *core_2x_clk;
 };
 
 static const char * const icc_path_names[] = {"qup-core", "qup-config",
@@ -452,7 +455,7 @@ static void geni_se_clks_off(struct geni_se *se)
 	struct geni_wrapper *wrapper = se->wrapper;
 
 	clk_disable_unprepare(se->clk);
-	clk_bulk_disable_unprepare(ARRAY_SIZE(wrapper->ahb_clks),
+	clk_bulk_disable_unprepare(wrapper->num_ahb_clks,
 						wrapper->ahb_clks);
 }
 
@@ -484,14 +487,14 @@ static int geni_se_clks_on(struct geni_se *se)
 	int ret;
 	struct geni_wrapper *wrapper = se->wrapper;
 
-	ret = clk_bulk_prepare_enable(ARRAY_SIZE(wrapper->ahb_clks),
+	ret = clk_bulk_prepare_enable(wrapper->num_ahb_clks,
 						wrapper->ahb_clks);
 	if (ret)
 		return ret;
 
 	ret = clk_prepare_enable(se->clk);
 	if (ret)
-		clk_bulk_disable_unprepare(ARRAY_SIZE(wrapper->ahb_clks),
+		clk_bulk_disable_unprepare(wrapper->num_ahb_clks,
 							wrapper->ahb_clks);
 	return ret;
 }
@@ -833,7 +836,7 @@ static int geni_se_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct resource *res;
 	struct geni_wrapper *wrapper;
-	int ret;
+	int ret, i;
 
 	wrapper = devm_kzalloc(dev, sizeof(*wrapper), GFP_KERNEL);
 	if (!wrapper)
@@ -848,11 +851,24 @@ static int geni_se_probe(struct platform_device *pdev)
 	if (!has_acpi_companion(&pdev->dev)) {
 		wrapper->ahb_clks[0].id = "m-ahb";
 		wrapper->ahb_clks[1].id = "s-ahb";
-		ret = devm_clk_bulk_get(dev, NUM_AHB_CLKS, wrapper->ahb_clks);
+		ret = devm_clk_bulk_get_optional(dev, NUM_AHB_CLKS, wrapper->ahb_clks);
 		if (ret) {
 			dev_err(dev, "Err getting AHB clks %d\n", ret);
 			return ret;
 		}
+		for (i = 0; i < NUM_AHB_CLKS; i++)
+			if (wrapper->ahb_clks[i].clk)
+				wrapper->num_ahb_clks++;
+
+		/* The 5.4-era QUP wrapper DT node has no clock phandles, so the
+		 * GENI core clocks were never enabled and DMA/FIFO transactions
+		 * stalled.  The board DTB now provides core/core_2x here. */
+		wrapper->core_clk = devm_clk_get_optional_enabled(dev, "core");
+		if (IS_ERR(wrapper->core_clk))
+			return PTR_ERR(wrapper->core_clk);
+		wrapper->core_2x_clk = devm_clk_get_optional_enabled(dev, "core_2x");
+		if (IS_ERR(wrapper->core_2x_clk))
+			return PTR_ERR(wrapper->core_2x_clk);
 	}
 
 	dev_set_drvdata(dev, wrapper);
@@ -862,6 +878,7 @@ static int geni_se_probe(struct platform_device *pdev)
 
 static const struct of_device_id geni_se_dt_match[] = {
 	{ .compatible = "qcom,geni-se-qup", },
+	{ .compatible = "qcom,qupv3-geni-se", },
 	{}
 };
 MODULE_DEVICE_TABLE(of, geni_se_dt_match);
