@@ -39,7 +39,7 @@
 
 #define DISABLE_SSR 0x9889deed
 /* If set to 0x9889deed, call to subsystem_restart_dev() returns immediately */
-static uint disable_restart_work;
+static uint disable_restart_work = DISABLE_SSR;
 module_param(disable_restart_work, uint, 0644);
 
 /* The maximum shutdown timeout is the product of MAX_LOOPS and DELAY_MS. */
