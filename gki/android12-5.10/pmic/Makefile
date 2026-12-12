@@ -19,3 +19,5 @@ obj-m += qcom-spmi-adc5.o qcom-spmi-temp-alarm.o qcom-spmi-sdam.o
 qcom-spmi-adc5-y := spmi-adc5.o qcom-vadc-common.o
 
 obj-m += adc-tm/
+obj-m += refgen.o
+obj-m += pwrkey/

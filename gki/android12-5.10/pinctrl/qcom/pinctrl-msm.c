@@ -1495,3 +1495,9 @@ EXPORT_SYMBOL(msm_pinctrl_remove);
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. pinctrl-msm driver");
 MODULE_LICENSE("GPL v2");
+
+int msm_gpio_mpm_wake_set(unsigned int gpio, bool enable)
+{
+	return -ENOENT;
+}
+EXPORT_SYMBOL(msm_gpio_mpm_wake_set);

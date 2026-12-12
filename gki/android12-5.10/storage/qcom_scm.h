@@ -61,9 +61,21 @@ struct qcom_scm_res {
 };
 
 #define SCM_SMC_FNID(s, c)	((((s) & 0xFF) << 8) | ((c) & 0xFF))
+extern int __qcom_scm_enable_shm_bridge(struct device *dev);
+extern int __qcom_scm_delete_shm_bridge(struct device *dev, u64 handle);
+extern int __qcom_scm_create_shm_bridge(struct device *dev,
+			u64 pfn_and_ns_perm_flags, u64 ipfn_and_s_perm_flags,
+			u64 size_and_flags, u64 ns_vmids, u64 *handle);
+enum qcom_scm_call_type {
+	QCOM_SCM_CALL_NORMAL,
+	QCOM_SCM_CALL_ATOMIC,
+	QCOM_SCM_CALL_NORETRY,
+};
+
 extern int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 			  enum qcom_scm_convention qcom_convention,
-			  struct qcom_scm_res *res, bool atomic);
+			  struct qcom_scm_res *res,
+			  enum qcom_scm_call_type call_type);
 #define scm_smc_call(dev, desc, res, atomic) \
 	__scm_smc_call((dev), (desc), qcom_scm_convention, (res), (atomic))
 
@@ -74,8 +86,8 @@ extern int scm_legacy_call_atomic(struct device *dev,
 extern int scm_legacy_call(struct device *dev, const struct qcom_scm_desc *desc,
 			   struct qcom_scm_res *res);
 
-#define QCOM_SCM_SVC_TSENS 0x1E
-#define QCOM_SCM_TSENS_INIT_ID 0x5
+#define SCM_SVC_RTIC				0x19
+#define TZ_RTIC_ENABLE_MEM_PROTECTION		0x4
 
 #define QCOM_SCM_SVC_BOOT		0x01
 #define QCOM_SCM_BOOT_SET_ADDR		0x01
@@ -105,6 +117,9 @@ extern int scm_legacy_call(struct device *dev, const struct qcom_scm_desc *desc,
 #define QCOM_SCM_MP_IOMMU_SECURE_PTBL_INIT	0x04
 #define QCOM_SCM_MP_VIDEO_VAR			0x08
 #define QCOM_SCM_MP_ASSIGN			0x16
+#define QCOM_SCM_MEMP_SHM_BRIDGE_ENABLE		0x1c
+#define QCOM_SCM_MEMP_SHM_BRIDGE_DELETE		0x1d
+#define QCOM_SCM_MEMP_SHM_BRDIGE_CREATE		0x1e
 
 #define QCOM_SCM_SVC_OCMEM		0x0f
 #define QCOM_SCM_OCMEM_LOCK_CMD		0x01

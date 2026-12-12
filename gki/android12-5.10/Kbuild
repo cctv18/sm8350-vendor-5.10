@@ -3,3 +3,5 @@ obj-m := power/ clk/ epss-l3/ geni/ ice-hwkm/ phy/ pinctrl/qcom/ rpmh/ storage/ 
 obj-m += memshare/
 obj-m += services/
 obj-m += audio/
+obj-m += gpu/ adsprpc/ sensors_ssc/ sharedmem/ mdt/ phy-ufs/ regulator/ cx-ipeak/
+obj-m += socinfo/ msm_rng/ msm_ion/ qfprom/ aop_qmp_clk/ sdhci_msm/

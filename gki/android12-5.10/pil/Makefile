@@ -9,3 +9,4 @@ ccflags-y += -DCONFIG_MSM_PIL=1 -DCONFIG_QCOM_SECURE_BUFFER=1
 ccflags-y += -DCONFIG_MSM_SYSMON_COMM=1 -DCONFIG_INTERCONNECT_QCOM=1
 
 obj-m += qrtr-smd.o
+obj-m += pdr/
