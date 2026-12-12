@@ -312,7 +312,7 @@ static void apr_add_child_devices(struct work_struct *work)
 			__func__, ret);
 }
 
-static void apr_adsp_up(void)
+void apr_adsp_up(void)
 {
 	pr_info("%s: Q6 is Up\n", __func__);
 	place_marker("M - ADSP Ready");
@@ -1117,6 +1117,8 @@ static int apr_notifier_service_cb(struct notifier_block *this,
 done:
 	return NOTIFY_OK;
 }
+
+EXPORT_SYMBOL(apr_adsp_up);
 
 static struct notifier_block adsp_service_nb = {
 	.notifier_call  = apr_notifier_service_cb,

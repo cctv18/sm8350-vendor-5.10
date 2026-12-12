@@ -639,11 +639,9 @@ static int audio_notify_probe(struct platform_device *pdev)
 	rproc_phandle = be32_to_cpup(prop->value);
 
 	priv->rproc_h = rproc_get_by_phandle(rproc_phandle);
-	if (!priv->rproc_h) {
-		dev_err(&pdev->dev, "remoteproc handle NULL\n");
-		ret = -EPROBE_DEFER;
-		return ret;
-	}
+	if (!priv->rproc_h)
+		dev_warn(&pdev->dev,
+			 "remoteproc handle not found, SSR service disabled\n");
 
 	adsp_private = pdev;
 

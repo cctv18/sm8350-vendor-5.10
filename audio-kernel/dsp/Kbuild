@@ -197,6 +197,7 @@ endif
 
 ifdef CONFIG_MSM_ADSP_LOADER
 ADSP_LOADER_OBJS += adsp-loader.o
+CFLAGS_adsp-loader.o := -DCONFIG_MSM_SUBSYSTEM_RESTART=1
 endif
 
 ifdef CONFIG_MSM_QDSP6_PDR

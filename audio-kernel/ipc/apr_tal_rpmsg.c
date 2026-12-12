@@ -19,6 +19,8 @@ enum apr_channel_state {
 
 #define APR_MAXIMUM_NUM_OF_RETRIES 2
 
+extern void apr_adsp_up(void);
+
 static struct apr_svc_ch_dev
 	apr_svc_ch[APR_DL_MAX][APR_DEST_MAX][APR_CLIENT_MAX];
 
@@ -234,6 +236,7 @@ static int apr_tal_rpmsg_probe(struct rpmsg_device *rpdev)
 		apr_ch->channel_state = APR_CH_CONNECTED;
 		dev_set_drvdata(&rpdev->dev, apr_ch);
 		wake_up(&apr_ch->wait);
+		apr_adsp_up();
 	} else if(strstr(dest, "mpss")) {
 		apr_ch =
 		&apr_svc_ch[APR_DL_SMD][APR_DEST_MODEM][APR_CLIENT_AUDIO];
