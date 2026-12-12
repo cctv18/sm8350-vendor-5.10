@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _WCD938X_INTERNAL_H
@@ -9,6 +10,7 @@
 #include <asoc/wcd-mbhc-v2.h>
 #include <asoc/wcd-irq.h>
 #include <asoc/wcd-clsh.h>
+#include <soc/soundwire.h>
 #include "wcd938x-mbhc.h"
 #include "wcd938x.h"
 
@@ -21,6 +23,7 @@
 #define MAX_PORT 8
 #define MAX_CH_PER_PORT 8
 #define TX_ADC_MAX 4
+#define SWR_NUM_PORTS	4
 
 enum {
 	TX_HDR12 = 0,

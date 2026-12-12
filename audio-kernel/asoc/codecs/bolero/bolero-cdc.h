@@ -110,6 +110,7 @@ int bolero_tx_clk_switch(struct snd_soc_component *component, int clk_src);
 int bolero_register_event_listener(struct snd_soc_component *component,
 				   bool enable);
 void bolero_wsa_pa_on(struct device *dev, bool adie_lb);
+void bolero_wsa_pa_off(struct device *dev);
 bool bolero_check_core_votes(struct device *dev);
 int bolero_tx_mclk_enable(struct snd_soc_component *c, bool enable);
 int bolero_get_version(struct device *dev);
@@ -193,6 +194,10 @@ static inline int bolero_register_event_listener(
 }
 
 static void bolero_wsa_pa_on(struct device *dev, bool adie_lb)
+{
+}
+
+static inline void bolero_wsa_pa_off(struct device *dev)
 {
 }
 

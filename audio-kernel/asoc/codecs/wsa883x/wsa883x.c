@@ -31,6 +31,41 @@
 #include "internal.h"
 #include "asoc/bolero-slave-internal.h"
 
+/*
+ * The WSA883x interrupt lines are enabled and disabled from the DAPM and
+ * SoundWire notification paths, which can be entered more than once for a
+ * single playback session (for example when the backend DAI is prepared
+ * again after a reconfiguration).  Track the state of every line so that a
+ * repeated request never unbalances the generic IRQ core.
+ */
+static void wsa883x_irq_enable(struct wsa883x_priv *wsa883x, int irq)
+{
+	struct irq_data *irq_data;
+	int virq;
+
+	virq = regmap_irq_get_virq(wsa883x->irq_info.irq_chip, irq);
+	if (virq < 0)
+		return;
+
+	irq_data = irq_get_irq_data(virq);
+	if (irq_data && irqd_irq_disabled(irq_data))
+		wcd_enable_irq(&wsa883x->irq_info, irq);
+}
+
+static void wsa883x_irq_disable(struct wsa883x_priv *wsa883x, int irq)
+{
+	struct irq_data *irq_data;
+	int virq;
+
+	virq = regmap_irq_get_virq(wsa883x->irq_info.irq_chip, irq);
+	if (virq < 0)
+		return;
+
+	irq_data = irq_get_irq_data(virq);
+	if (irq_data && !irqd_irq_disabled(irq_data))
+		wcd_disable_irq(&wsa883x->irq_info, irq);
+}
+
 #define T1_TEMP -10
 #define T2_TEMP 150
 #define LOW_TEMP_THRESHOLD 5
@@ -140,6 +175,7 @@ enum {
 	SPKR_STATUS = 0,
 	WSA_SUPPLIES_LPM_MODE,
 	SPKR_ADIE_LB,
+	PA_POWERED_DOWN,
 };
 
 enum {
@@ -982,18 +1018,144 @@ static int wsa883x_set_port(struct snd_soc_component *component, int port_idx,
 	return 0;
 }
 
-static int wsa883x_enable_swr_dac_port(struct snd_soc_dapm_widget *w,
-	struct snd_kcontrol *kcontrol, int event)
+static void wsa883x_swr_connect_ports(struct wsa883x_priv *wsa883x)
 {
-	struct snd_soc_component *component =
-			snd_soc_dapm_to_component(w->dapm);
-	struct wsa883x_priv *wsa883x = snd_soc_component_get_drvdata(component);
+	struct snd_soc_component *component = wsa883x->component;
 	u8 port_id[WSA883X_MAX_SWR_PORTS];
 	u8 num_ch[WSA883X_MAX_SWR_PORTS];
 	u8 ch_mask[WSA883X_MAX_SWR_PORTS];
 	u32 ch_rate[WSA883X_MAX_SWR_PORTS];
 	u8 port_type[WSA883X_MAX_SWR_PORTS];
 	u8 num_port = 0;
+
+	if (wsa883x->ports_connected)
+		return;
+
+	wsa883x_set_port(component, SWR_DAC_PORT, &port_id[num_port],
+			&num_ch[num_port], &ch_mask[num_port],
+			&ch_rate[num_port], &port_type[num_port]);
+	if (wsa883x->dev_mode == RECEIVER)
+		ch_rate[num_port] = SWR_CLK_RATE_4P8MHZ;
+	++num_port;
+
+	if (wsa883x->comp_enable) {
+		wsa883x_set_port(component, SWR_COMP_PORT, &port_id[num_port],
+				&num_ch[num_port], &ch_mask[num_port],
+				&ch_rate[num_port], &port_type[num_port]);
+		++num_port;
+	}
+	if (wsa883x->visense_enable) {
+		wsa883x_set_port(component, SWR_VISENSE_PORT,
+				&port_id[num_port], &num_ch[num_port],
+				&ch_mask[num_port], &ch_rate[num_port],
+				&port_type[num_port]);
+		++num_port;
+	}
+
+	swr_connect_port(wsa883x->swr_slave, &port_id[0], num_port,
+			&ch_mask[0], &ch_rate[0], &num_ch[0], &port_type[0]);
+	wsa883x->ports_connected = true;
+}
+
+static void wsa883x_swr_disconnect_ports(struct wsa883x_priv *wsa883x)
+{
+	struct snd_soc_component *component = wsa883x->component;
+	u8 port_id[WSA883X_MAX_SWR_PORTS];
+	u8 num_ch[WSA883X_MAX_SWR_PORTS];
+	u8 ch_mask[WSA883X_MAX_SWR_PORTS];
+	u32 ch_rate[WSA883X_MAX_SWR_PORTS];
+	u8 port_type[WSA883X_MAX_SWR_PORTS];
+	u8 num_port = 0;
+
+	if (!wsa883x->ports_connected)
+		return;
+
+	wsa883x_set_port(component, SWR_DAC_PORT, &port_id[num_port],
+			&num_ch[num_port], &ch_mask[num_port],
+			&ch_rate[num_port], &port_type[num_port]);
+	++num_port;
+
+	if (wsa883x->comp_enable) {
+		wsa883x_set_port(component, SWR_COMP_PORT, &port_id[num_port],
+				&num_ch[num_port], &ch_mask[num_port],
+				&ch_rate[num_port], &port_type[num_port]);
+		++num_port;
+	}
+	if (wsa883x->visense_enable) {
+		wsa883x_set_port(component, SWR_VISENSE_PORT,
+				&port_id[num_port], &num_ch[num_port],
+				&ch_mask[num_port], &ch_rate[num_port],
+				&port_type[num_port]);
+		++num_port;
+	}
+
+	swr_disconnect_port(wsa883x->swr_slave, &port_id[0], num_port,
+			&ch_mask[0], &port_type[0]);
+	wsa883x->ports_connected = false;
+}
+
+/*
+ * Power the speaker PA down while the SoundWire master clock is still
+ * running.  The DRE boost converter holds charge on its output capacitor,
+ * so the converter is stopped and the rail is given time to decay before
+ * the PA stage is disabled.  Doing this before the DAPM teardown removes
+ * the WSA boost supply keeps the discharge current low enough that VBAT
+ * is not pulled below the PMIC UVLO threshold on a weak battery.
+ */
+static int wsa883x_pa_power_down(struct wsa883x_priv *wsa883x)
+{
+	struct snd_soc_component *component = wsa883x->component;
+
+	if (!component ||
+	    !test_bit(SPKR_STATUS, &wsa883x->status_mask) ||
+	    test_bit(PA_POWERED_DOWN, &wsa883x->status_mask))
+		return 0;
+
+	pr_debug("WSA883X PA down enter j=%lu\n", jiffies);
+
+	/* The port must be removed while the SWR clock is still present. */
+	wsa883x_swr_disconnect_ports(wsa883x);
+
+	if (!test_bit(SPKR_ADIE_LB, &wsa883x->status_mask))
+		wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_PDM_WD);
+
+	snd_soc_component_update_bits(component, WSA883X_DRE_CTL_1,
+				0x01, 0x00);
+	usleep_range(20000, 30000);
+
+	snd_soc_component_update_bits(component, WSA883X_VBAT_ADC_FLT_CTL,
+				0x01, 0x00);
+	snd_soc_component_update_bits(component, WSA883X_VBAT_ADC_FLT_CTL,
+				0x0E, 0x00);
+	snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
+				0x01, 0x00);
+	snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
+				0x10, 0x00);
+	snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
+				0x10, 0x10);
+	snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
+				0x10, 0x00);
+	snd_soc_component_update_bits(component, WSA883X_PDM_WD_CTL,
+				0x01, 0x00);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_CLK_WD);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_OCP);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_DISABLE);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_WAR2SAF);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_SAF2WAR);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_UVLO);
+	wsa883x_irq_disable(wsa883x, WSA883X_IRQ_INT_PA_ON_ERR);
+
+	set_bit(PA_POWERED_DOWN, &wsa883x->status_mask);
+	pr_debug("WSA883X PA down done j=%lu\n", jiffies);
+	return 0;
+}
+
+static int wsa883x_enable_swr_dac_port(struct snd_soc_dapm_widget *w,
+	struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_component *component =
+			snd_soc_dapm_to_component(w->dapm);
+	struct wsa883x_priv *wsa883x = snd_soc_component_get_drvdata(component);
 
 	dev_dbg(component->dev, "%s: event %d name %s\n", __func__,
 		event, w->name);
@@ -1002,58 +1164,14 @@ static int wsa883x_enable_swr_dac_port(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		wsa883x_set_port(component, SWR_DAC_PORT,
-				&port_id[num_port], &num_ch[num_port],
-				&ch_mask[num_port], &ch_rate[num_port],
-				&port_type[num_port]);
-		if (wsa883x->dev_mode == RECEIVER)
-			ch_rate[num_port] = SWR_CLK_RATE_4P8MHZ;
-		++num_port;
-
-		if (wsa883x->comp_enable) {
-			wsa883x_set_port(component, SWR_COMP_PORT,
-					&port_id[num_port], &num_ch[num_port],
-					&ch_mask[num_port], &ch_rate[num_port],
-					&port_type[num_port]);
-			++num_port;
-		}
-		if (wsa883x->visense_enable) {
-			wsa883x_set_port(component, SWR_VISENSE_PORT,
-					&port_id[num_port], &num_ch[num_port],
-					&ch_mask[num_port], &ch_rate[num_port],
-					&port_type[num_port]);
-			++num_port;
-		}
-		swr_connect_port(wsa883x->swr_slave, &port_id[0], num_port,
-				&ch_mask[0], &ch_rate[0], &num_ch[0],
-					&port_type[0]);
+		wsa883x_swr_connect_ports(wsa883x);
 		break;
 	case SND_SOC_DAPM_POST_PMU:
 		set_bit(SPKR_STATUS, &wsa883x->status_mask);
+		clear_bit(PA_POWERED_DOWN, &wsa883x->status_mask);
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
-		wsa883x_set_port(component, SWR_DAC_PORT,
-				&port_id[num_port], &num_ch[num_port],
-				&ch_mask[num_port], &ch_rate[num_port],
-				&port_type[num_port]);
-		++num_port;
-
-		if (wsa883x->comp_enable) {
-			wsa883x_set_port(component, SWR_COMP_PORT,
-					&port_id[num_port], &num_ch[num_port],
-					&ch_mask[num_port], &ch_rate[num_port],
-					&port_type[num_port]);
-			++num_port;
-		}
-		if (wsa883x->visense_enable) {
-			wsa883x_set_port(component, SWR_VISENSE_PORT,
-					&port_id[num_port], &num_ch[num_port],
-					&ch_mask[num_port], &ch_rate[num_port],
-					&port_type[num_port]);
-			++num_port;
-		}
-		swr_disconnect_port(wsa883x->swr_slave, &port_id[0], num_port,
-				&ch_mask[0], &port_type[0]);
+		wsa883x_pa_power_down(wsa883x);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		if (swr_set_device_group(wsa883x->swr_slave, SWR_GROUP_NONE))
@@ -1076,9 +1194,9 @@ static int wsa883x_spkr_event(struct snd_soc_dapm_widget *w,
 	struct snd_soc_component *component =
 			snd_soc_dapm_to_component(w->dapm);
 	struct wsa883x_priv *wsa883x = snd_soc_component_get_drvdata(component);
-	struct irq_data *irq_data = NULL;
 
 	dev_dbg(component->dev, "%s: %s %d\n", __func__, w->name, event);
+	pr_debug("WSA883XEV %s ev=%d j=%lu\n", w->name, event, jiffies);
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		if (wsa883x->dev_mode == RECEIVER) {
@@ -1124,8 +1242,13 @@ static int wsa883x_spkr_event(struct snd_soc_dapm_widget *w,
 					0x01, 0x01);
 		/* Added delay as per HW sequence */
 		usleep_range(250, 300);
-		wcd_enable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_PA_ON_ERR);
-		wcd_enable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_UVLO);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_PA_ON_ERR);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_UVLO);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_SAF2WAR);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_WAR2SAF);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_DISABLE);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_OCP);
+		wsa883x_irq_enable(wsa883x, WSA883X_IRQ_INT_CLK_WD);
 		/* Force remove group */
 		swr_remove_from_group(wsa883x->swr_slave,
 				      wsa883x->swr_slave->dev_num);
@@ -1140,30 +1263,8 @@ static int wsa883x_spkr_event(struct snd_soc_dapm_widget *w,
 				WSA883X_PA_FSM_CTL, 0x01, 0x01);
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
-		if (!test_bit(SPKR_ADIE_LB, &wsa883x->status_mask)) {
-			irq_data = irq_get_irq_data(WSA883X_IRQ_INT_PDM_WD);
-			if (irq_data && !irqd_irq_disabled(irq_data))
-				wcd_disable_irq(&wsa883x->irq_info,
-						WSA883X_IRQ_INT_PDM_WD);
-		}
-		snd_soc_component_update_bits(component,
-				WSA883X_VBAT_ADC_FLT_CTL,
-				0x01, 0x00);
-		snd_soc_component_update_bits(component,
-				WSA883X_VBAT_ADC_FLT_CTL,
-				0x0E, 0x00);
-		snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
-				0x01, 0x00);
-		snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
-				0x10, 0x00);
-		snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
-				0x10, 0x10);
-		snd_soc_component_update_bits(component, WSA883X_PA_FSM_CTL,
-				0x10, 0x00);
-		snd_soc_component_update_bits(component, WSA883X_PDM_WD_CTL,
-				0x01, 0x00);
-		wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_UVLO);
-		wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_PA_ON_ERR);
+		pr_debug("WSA883X PRE_PMD enter j=%lu\n", jiffies);
+		wsa883x_pa_power_down(wsa883x);
 		clear_bit(SPKR_STATUS, &wsa883x->status_mask);
 		clear_bit(SPKR_ADIE_LB, &wsa883x->status_mask);
 		break;
@@ -1517,12 +1618,15 @@ static int wsa883x_event_notify(struct notifier_block *nb,
 	u16 event = (val & 0xffff);
 	struct wsa883x_priv *wsa883x = container_of(nb, struct wsa883x_priv,
 						    parent_nblock);
-	struct irq_data *irq_data = NULL;
 
 	if (!wsa883x)
 		return -EINVAL;
 
 	switch (event) {
+	case BOLERO_SLV_EVT_PA_OFF:
+		wsa883x_pa_power_down(wsa883x);
+		break;
+
 	case BOLERO_SLV_EVT_PA_OFF_PRE_SSR:
 		if (test_bit(SPKR_STATUS, &wsa883x->status_mask))
 			snd_soc_component_update_bits(wsa883x->component,
@@ -1540,16 +1644,16 @@ static int wsa883x_event_notify(struct notifier_block *nb,
 
 	case BOLERO_SLV_EVT_PA_ON_POST_FSCLK:
 		if (test_bit(SPKR_STATUS, &wsa883x->status_mask)) {
+			wsa883x_swr_connect_ports(wsa883x);
+			clear_bit(PA_POWERED_DOWN, &wsa883x->status_mask);
 			snd_soc_component_update_bits(wsa883x->component,
 						WSA883X_PDM_WD_CTL,
 						0x01, 0x01);
 			snd_soc_component_update_bits(wsa883x->component,
 						WSA883X_PA_FSM_CTL,
 						0x01, 0x01);
-			irq_data = irq_get_irq_data(WSA883X_IRQ_INT_PDM_WD);
-			if (irq_data && irqd_irq_disabled(irq_data))
-				wcd_enable_irq(&wsa883x->irq_info,
-						WSA883X_IRQ_INT_PDM_WD);
+			wsa883x_irq_enable(wsa883x,
+					   WSA883X_IRQ_INT_PDM_WD);
 			/* Added delay as per HW sequence */
 			usleep_range(3000, 3100);
 			snd_soc_component_update_bits(wsa883x->component,
@@ -1629,11 +1733,19 @@ static int wsa883x_swr_probe(struct swr_device *pdev)
 	const char *wsa883x_name_prefix_of = NULL;
 	char buffer[MAX_NAME_LEN];
 	int dev_index = 0;
+	struct regmap_irq_chip *wsa883x_sub_regmap_irq_chip = NULL;
 
 	wsa883x = devm_kzalloc(&pdev->dev, sizeof(struct wsa883x_priv),
 			    GFP_KERNEL);
 	if (!wsa883x)
 		return -ENOMEM;
+
+	wsa883x_sub_regmap_irq_chip = devm_kzalloc(&pdev->dev, sizeof(struct regmap_irq_chip),
+			GFP_KERNEL);
+	if (!wsa883x_sub_regmap_irq_chip)
+		return -ENOMEM;
+	memcpy(wsa883x_sub_regmap_irq_chip, &wsa883x_regmap_irq_chip,
+		sizeof(struct regmap_irq_chip));
 
 	ret = wsa883x_enable_supplies(&pdev->dev, wsa883x);
 	if (ret) {
@@ -1649,6 +1761,7 @@ static int wsa883x_swr_probe(struct swr_device *pdev)
 	}
 	swr_set_dev_data(pdev, wsa883x);
 	wsa883x->swr_slave = pdev;
+	wsa883x->dev = &pdev->dev;
 	pin_state_current = msm_cdc_pinctrl_get_state(wsa883x->wsa_rst_np);
 	wsa883x_gpio_ctrl(wsa883x, true);
 	/*
@@ -1677,11 +1790,11 @@ static int wsa883x_swr_probe(struct swr_device *pdev)
 	}
 
 	/* Set all interrupts as edge triggered */
-	for (i = 0; i < wsa883x_regmap_irq_chip.num_regs; i++)
+	for (i = 0; i < wsa883x_sub_regmap_irq_chip->num_regs; i++)
 		regmap_write(wsa883x->regmap, (WSA883X_INTR_LEVEL0 + i), 0);
 
-	wsa883x_regmap_irq_chip.irq_drv_data = wsa883x;
-	wsa883x->irq_info.wcd_regmap_irq_chip = &wsa883x_regmap_irq_chip;
+	wsa883x_sub_regmap_irq_chip->irq_drv_data = wsa883x;
+	wsa883x->irq_info.wcd_regmap_irq_chip = wsa883x_sub_regmap_irq_chip;
 	wsa883x->irq_info.codec_name = "WSA883X";
 	wsa883x->irq_info.regmap = wsa883x->regmap;
 	wsa883x->irq_info.dev = &pdev->dev;
@@ -1693,49 +1806,51 @@ static int wsa883x_swr_probe(struct swr_device *pdev)
 		goto dev_err;
 	}
 
+	wsa883x->swr_slave->slave_irq = wsa883x->virq;
+
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_SAF2WAR,
-			"WSA SAF2WAR", wsa883x_saf2war_handle_irq, NULL);
+			"WSA SAF2WAR", wsa883x_saf2war_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_SAF2WAR);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_WAR2SAF,
-			"WSA WAR2SAF", wsa883x_war2saf_handle_irq, NULL);
+			"WSA WAR2SAF", wsa883x_war2saf_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_WAR2SAF);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_DISABLE,
-			"WSA OTP", wsa883x_otp_handle_irq, NULL);
+			"WSA OTP", wsa883x_otp_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_DISABLE);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_OCP,
-			"WSA OCP", wsa883x_ocp_handle_irq, NULL);
+			"WSA OCP", wsa883x_ocp_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_OCP);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_CLIP,
-			"WSA CLIP", wsa883x_clip_handle_irq, NULL);
+			"WSA CLIP", wsa883x_clip_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_CLIP);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_PDM_WD,
-			"WSA PDM WD", wsa883x_pdm_wd_handle_irq, NULL);
+			"WSA PDM WD", wsa883x_pdm_wd_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_PDM_WD);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_CLK_WD,
-			"WSA CLK WD", wsa883x_clk_wd_handle_irq, NULL);
+			"WSA CLK WD", wsa883x_clk_wd_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_CLK_WD);
 
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_INTR_PIN,
-			"WSA EXT INT", wsa883x_ext_int_handle_irq, NULL);
+			"WSA EXT INT", wsa883x_ext_int_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_INTR_PIN);
 
 	/* Under Voltage Lock out (UVLO) interrupt handle */
 	wcd_request_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_UVLO,
-			"WSA UVLO", wsa883x_uvlo_handle_irq, NULL);
+			"WSA UVLO", wsa883x_uvlo_handle_irq, wsa883x);
 
 	wcd_disable_irq(&wsa883x->irq_info, WSA883X_IRQ_INT_UVLO);
 
