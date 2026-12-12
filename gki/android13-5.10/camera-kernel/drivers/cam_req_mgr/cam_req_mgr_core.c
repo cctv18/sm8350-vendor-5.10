@@ -528,6 +528,10 @@ static void __cam_req_mgr_flush_req_slot(
 				tbl->pd, idx, tbl->slot[idx].state);
 			tbl->slot[idx].req_ready_map = 0;
 			tbl->slot[idx].state = CRM_REQ_STATE_EMPTY;
+			tbl->slot[idx].inject_delay = 0;
+			tbl->slot[idx].dev_hdl = -1;
+			tbl->slot[idx].skip_next_frame = false;
+			tbl->slot[idx].is_applied = false;
 			tbl = tbl->next;
 		}
 	}
