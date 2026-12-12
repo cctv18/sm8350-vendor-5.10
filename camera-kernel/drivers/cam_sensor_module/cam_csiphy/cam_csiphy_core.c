@@ -20,6 +20,9 @@
 #define LANE_MASK_2PH 0x1F
 #define LANE_MASK_3PH 0x7
 
+/* Mask to enable skew calibration registers */
+#define SKEW_CAL_MASK 0x2
+
 #define SEC_LANE_CP_REG_LEN 32
 #define MAX_PHY_MSK_PER_REG 4
 
@@ -247,14 +250,27 @@ int32_t cam_cmd_buf_parser(struct csiphy_device *csiphy_dev,
 	cam_cmd_csiphy_info = (struct cam_csiphy_info *)cmd_buf;
 
 	csiphy_dev->config_count++;
-	csiphy_dev->csiphy_info.lane_cnt += cam_cmd_csiphy_info->lane_cnt;
-	csiphy_dev->csiphy_info.lane_assign |=
-		cam_cmd_csiphy_info->lane_assign;
-	csiphy_dev->csiphy_info.lane_mask |=
-		cam_csiphy_lane_assign_to_mask(
-			cam_cmd_csiphy_info->lane_assign,
-			cam_cmd_csiphy_info->lane_cnt,
-			csiphy_dev->csiphy_info.csiphy_3phase);
+	if (csiphy_dev->csiphy_info.combo_mode == 1) {
+		csiphy_dev->csiphy_info.lane_cnt +=
+			cam_cmd_csiphy_info->lane_cnt;
+		csiphy_dev->csiphy_info.lane_assign |=
+			cam_cmd_csiphy_info->lane_assign;
+		csiphy_dev->csiphy_info.lane_mask |=
+			cam_csiphy_lane_assign_to_mask(
+				cam_cmd_csiphy_info->lane_assign,
+				cam_cmd_csiphy_info->lane_cnt,
+				csiphy_dev->csiphy_info.csiphy_3phase);
+	} else {
+		csiphy_dev->csiphy_info.lane_cnt =
+			cam_cmd_csiphy_info->lane_cnt;
+		csiphy_dev->csiphy_info.lane_assign =
+			cam_cmd_csiphy_info->lane_assign;
+		csiphy_dev->csiphy_info.lane_mask =
+			cam_csiphy_lane_assign_to_mask(
+				cam_cmd_csiphy_info->lane_assign,
+				cam_cmd_csiphy_info->lane_cnt,
+				csiphy_dev->csiphy_info.csiphy_3phase);
+	}
 	csiphy_dev->csiphy_info.mipi_flags =
 		cam_cmd_csiphy_info->mipi_flags;
 	if (csiphy_dev->csiphy_info.combo_mode == 1) {
@@ -311,63 +327,180 @@ void cam_csiphy_cphy_irq_config(struct csiphy_device *csiphy_dev)
 			csiphy_dev->ctrl_reg->csiphy_irq_reg[i].reg_addr);
 }
 
-void cam_csiphy_cphy_data_rate_config(struct csiphy_device *csiphy_device)
+static int cam_csiphy_cphy_get_lane_enable(
+	struct csiphy_device *csiphy_dev, uint16_t lane_assign,
+	uint32_t *lane_enable)
 {
-	int i = 0, j = 0;
+	uint32_t lane_select = 0;
+
+	switch (lane_assign & 0xF) {
+	case 0x0:
+		lane_select |= CPHY_LANE_0;
+		break;
+	case 0x1:
+		lane_select |= CPHY_LANE_1;
+		break;
+	case 0x2:
+		lane_select |= CPHY_LANE_2;
+		break;
+	default:
+		CAM_ERR(CAM_CSIPHY,
+			"Wrong lane configuration for CPHY : %d",
+			lane_assign);
+		*lane_enable = 0;
+		return -EINVAL;
+	}
+
+	*lane_enable = lane_select;
+
+	return 0;
+}
+
+static int cam_csiphy_cphy_get_data_rate_lane_idx(
+	struct csiphy_device *csiphy_dev, uint16_t lane_assign,
+	struct data_rate_reg_info_t *drate_settings)
+{
+	int rc = 0;
+	int idx = -1;
+	uint32_t lane_enable = 0;
+
+	rc = cam_csiphy_cphy_get_lane_enable(csiphy_dev, lane_assign,
+		&lane_enable);
+	if (rc)
+		return rc;
+
+	for (idx = 0; idx < CAM_CSIPHY_MAX_CPHY_LANES; idx++) {
+		if (lane_enable &
+			drate_settings->per_lane_info[idx].lane_identifier)
+			return idx;
+	}
+
+	CAM_ERR(CAM_CSIPHY, "Lane not found in datarate table");
+	return -EINVAL;
+}
+
+static int cam_csiphy_cphy_data_rate_config(
+	struct csiphy_device *csiphy_device)
+{
+	int i = 0;
+	int lane_idx = -1;
+	int data_rate_idx = -1;
 	uint64_t phy_data_rate = 0;
 	void __iomem *csiphybase = NULL;
 	ssize_t num_table_entries = 0;
 	struct data_rate_settings_t *settings_table = NULL;
+	struct csiphy_cphy_per_lane_info *per_lane = NULL;
+	uint8_t lane_cnt = 0;
+	uint16_t lane_assign = 0;
+	uint64_t intermediate_var = 0;
+	uint16_t settle_cnt = 0;
+	uint32_t reg_addr = 0, reg_data = 0, reg_param_type = 0;
+	uint8_t skew_cal_enable = 0;
+	int32_t delay = 0;
 
 	if ((csiphy_device == NULL) ||
 		(csiphy_device->ctrl_reg == NULL) ||
 		(csiphy_device->ctrl_reg->data_rates_settings_table == NULL)) {
 		CAM_DBG(CAM_CSIPHY,
 			"Data rate specific register table not found");
-		return;
+		return -EINVAL;
 	}
 
 	phy_data_rate = csiphy_device->csiphy_info.data_rate;
-	csiphybase =
-		csiphy_device->soc_info.reg_map[0].mem_base;
-	settings_table =
-		csiphy_device->ctrl_reg->data_rates_settings_table;
-	num_table_entries =
-		settings_table->num_data_rate_settings;
+	csiphybase = csiphy_device->soc_info.reg_map[0].mem_base;
+	settings_table = csiphy_device->ctrl_reg->data_rates_settings_table;
+	num_table_entries = settings_table->num_data_rate_settings;
+	lane_cnt = csiphy_device->csiphy_info.lane_cnt;
 
-	CAM_DBG(CAM_CSIPHY, "required data rate : %llu", phy_data_rate);
-	for (i = 0; i < num_table_entries; i++) {
+	intermediate_var = csiphy_device->csiphy_info.settle_time;
+	do_div(intermediate_var, 200000000);
+	settle_cnt = intermediate_var;
+	skew_cal_enable =
+		csiphy_device->csiphy_info.mipi_flags & SKEW_CAL_MASK;
+
+	CAM_INFO(CAM_CSIPHY,
+		"CPHY data_rate=%llu settle=%llu lane_cnt=%u lane_assign=0x%x",
+		phy_data_rate, csiphy_device->csiphy_info.settle_time,
+		lane_cnt, csiphy_device->csiphy_info.lane_assign);
+
+	for (data_rate_idx = 0; data_rate_idx < num_table_entries;
+		data_rate_idx++) {
 		struct data_rate_reg_info_t *drate_settings =
 			settings_table->data_rate_settings;
 		uint64_t bandwidth =
-			drate_settings[i].bandwidth;
-		ssize_t  num_reg_entries =
-		drate_settings[i].data_rate_reg_array_size;
+			drate_settings[data_rate_idx].bandwidth;
+		ssize_t num_reg_entries =
+			drate_settings[data_rate_idx].data_rate_reg_array_size;
 
-		if (phy_data_rate > bandwidth) {
-			CAM_DBG(CAM_CSIPHY,
-					"Skipping table [%d] %llu required: %llu",
-					i, bandwidth, phy_data_rate);
+		if (phy_data_rate > bandwidth)
 			continue;
-		}
 
-		CAM_DBG(CAM_CSIPHY,
-			"table[%d] BW : %llu Selected", i, bandwidth);
-		for (j = 0; j < num_reg_entries; j++) {
-			uint32_t reg_addr =
-			drate_settings[i].csiphy_data_rate_regs[j].reg_addr;
+		CAM_INFO(CAM_CSIPHY,
+			"CPHY table[%d] BW=%llu selected for rate=%llu",
+			data_rate_idx, bandwidth, phy_data_rate);
 
-			uint32_t reg_data =
-			drate_settings[i].csiphy_data_rate_regs[j].reg_data;
+		lane_assign = csiphy_device->csiphy_info.lane_assign;
+		while (lane_cnt--) {
+			lane_idx = cam_csiphy_cphy_get_data_rate_lane_idx(
+				csiphy_device, (lane_assign & 0xF),
+				&drate_settings[data_rate_idx]);
+			if (lane_idx < 0) {
+				CAM_ERR(CAM_CSIPHY,
+					"Lane_assign %u failed for table %d",
+					lane_assign, data_rate_idx);
+				return -EINVAL;
+			}
 
-			CAM_DBG(CAM_CSIPHY,
-				"writing reg : %x val : %x",
-						reg_addr, reg_data);
-			cam_io_w_mb(reg_data,
-				csiphybase + reg_addr);
+			lane_assign >>= 4;
+			per_lane =
+				&drate_settings[data_rate_idx].per_lane_info[lane_idx];
+
+			for (i = 0; i < num_reg_entries; i++) {
+				reg_addr =
+					per_lane->csiphy_data_rate_regs[i].reg_addr;
+				reg_data =
+					per_lane->csiphy_data_rate_regs[i].reg_data;
+				reg_param_type = per_lane->
+					csiphy_data_rate_regs[i].csiphy_param_type;
+				delay =
+					per_lane->csiphy_data_rate_regs[i].delay;
+
+				switch (reg_param_type) {
+				case CSIPHY_DEFAULT_PARAMS:
+					cam_io_w_mb(reg_data,
+						csiphybase + reg_addr);
+					break;
+				case CSIPHY_SETTLE_CNT_LOWER_BYTE:
+					cam_io_w_mb(settle_cnt & 0xFF,
+						csiphybase + reg_addr);
+					break;
+				case CSIPHY_SETTLE_CNT_HIGHER_BYTE:
+					cam_io_w_mb((settle_cnt >> 8) & 0xFF,
+						csiphybase + reg_addr);
+					break;
+				case CSIPHY_SKEW_CAL:
+					if (skew_cal_enable)
+						cam_io_w_mb(reg_data,
+							csiphybase + reg_addr);
+					break;
+				default:
+					break;
+				}
+				if (delay > 0)
+					usleep_range(delay, delay + 5);
+			}
 		}
 		break;
 	}
+
+	if (data_rate_idx == num_table_entries) {
+		CAM_ERR(CAM_CSIPHY,
+			"No matching CPHY data rate table for rate=%llu",
+			phy_data_rate);
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 void cam_csiphy_cphy_irq_disable(struct csiphy_device *csiphy_dev)
@@ -490,6 +623,17 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev)
 		}
 	}
 
+	CAM_INFO(CAM_CSIPHY,
+		"CFGDEV phy_idx=%d lane_cnt=%u lane_assign=0x%x lane_mask=0x%x lane_enable=0x%x 3ph=%u combo=%u settle=%llu rate=%llu",
+		csiphy_dev->soc_info.index,
+		csiphy_dev->csiphy_info.lane_cnt,
+		csiphy_dev->csiphy_info.lane_assign,
+		csiphy_dev->csiphy_info.lane_mask,
+		lane_enable,
+		csiphy_dev->csiphy_info.csiphy_3phase,
+		csiphy_dev->csiphy_info.combo_mode,
+		csiphy_dev->csiphy_info.settle_time,
+		csiphy_dev->csiphy_info.data_rate);
 	size = csiphy_dev->ctrl_reg->csiphy_reg.csiphy_common_array_size;
 
 	for (i = 0; i < size; i++) {
@@ -582,8 +726,15 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev)
 		lane_pos++;
 	}
 
-	if (csiphy_dev->csiphy_info.csiphy_3phase)
-		cam_csiphy_cphy_data_rate_config(csiphy_dev);
+	if (csiphy_dev->csiphy_info.csiphy_3phase) {
+		rc = cam_csiphy_cphy_data_rate_config(csiphy_dev);
+		if (rc) {
+			CAM_ERR(CAM_CSIPHY,
+				"Data rate specific configuration failed rc: %d",
+				rc);
+			return rc;
+		}
+	}
 
 	cam_csiphy_cphy_irq_config(csiphy_dev);
 

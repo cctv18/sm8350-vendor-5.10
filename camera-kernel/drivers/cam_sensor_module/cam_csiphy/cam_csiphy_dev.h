@@ -37,7 +37,7 @@
 
 #define MAX_LANES                   5
 #define MAX_SETTINGS_PER_LANE       43
-#define MAX_DATA_RATES              3
+#define MAX_DATA_RATES              4
 #define MAX_DATA_RATE_REGS          30
 
 #define MAX_REGULATOR         8
@@ -53,6 +53,7 @@
 #define CSIPHY_DNP_PARAMS                4
 #define CSIPHY_2PH_REGS                  5
 #define CSIPHY_3PH_REGS                  6
+#define CSIPHY_SKEW_CAL                  7
 
 #define CSIPHY_MAX_INSTANCES     2
 
@@ -167,10 +168,19 @@ struct csiphy_device;
  * @data_rate_reg_array_size: number of reg value pairs in the array
  * @csiphy_data_rate_regs: array of data rate specific reg value pairs
  */
+struct csiphy_cphy_per_lane_info {
+	uint8_t lane_identifier;
+	struct csiphy_reg_t csiphy_data_rate_regs[MAX_DATA_RATE_REGS];
+};
+
 struct data_rate_reg_info_t {
 	uint64_t bandwidth;
 	ssize_t  data_rate_reg_array_size;
-	struct csiphy_reg_t csiphy_data_rate_regs[MAX_DATA_RATE_REGS];
+	union {
+		struct csiphy_reg_t csiphy_data_rate_regs[MAX_DATA_RATE_REGS];
+		struct csiphy_cphy_per_lane_info per_lane_info[
+			CAM_CSIPHY_MAX_CPHY_LANES];
+	};
 };
 
 /**

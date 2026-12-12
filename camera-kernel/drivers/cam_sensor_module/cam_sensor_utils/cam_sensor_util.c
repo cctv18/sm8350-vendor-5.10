@@ -1853,6 +1853,7 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 {
 	int rc = 0, index = 0, no_gpio = 0, ret = 0, num_vreg, j = 0, i = 0;
 	int32_t vreg_idx = -1;
+	int32_t clk_rate;
 	struct cam_sensor_power_setting *power_setting = NULL;
 	struct msm_camera_gpio_num_info *gpio_num_info = NULL;
 
@@ -1967,9 +1968,16 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 					power_setting->config_val;
 
 			for (j = 0; j < soc_info->num_clk; j++) {
+				clk_rate = soc_info->clk_rate[0][j];
+				if ((clk_rate <= 0) &&
+					(soc_info->clk_level_valid[CAM_NOMINAL_VOTE]))
+					clk_rate = soc_info->clk_rate[
+						CAM_NOMINAL_VOTE][j];
+				CAM_DBG(CAM_SENSOR,
+					"clk[%d] %s rate %d", j,
+					soc_info->clk_name[j], clk_rate);
 				rc = cam_soc_util_clk_enable(soc_info->clk[j],
-					soc_info->clk_name[j],
-					soc_info->clk_rate[0][j]);
+					soc_info->clk_name[j], clk_rate);
 				if (rc)
 					break;
 			}
