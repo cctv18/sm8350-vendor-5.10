@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -10,26 +10,24 @@
 #include "cam_top_tpg_dev.h"
 #include "cam_top_tpg_hw_intf.h"
 #include "cam_debug_util.h"
-#include "camera_main.h"
 
 static struct cam_hw_intf *cam_top_tpg_hw_list[CAM_TOP_TPG_HW_NUM_MAX] = {
 	0, 0};
 
 static char tpg_dev_name[8];
 
-static int cam_top_tpg_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+int cam_top_tpg_probe(struct platform_device *pdev)
 {
+
 	struct cam_hw_intf             *tpg_hw_intf;
-	struct cam_hw_info             *hw_info;
-	struct cam_top_tpg_hw          *tpg_hw = NULL;
+	struct cam_hw_info             *tpg_hw_info;
+	struct cam_top_tpg_hw          *tpg_dev = NULL;
 	const struct of_device_id      *match_dev = NULL;
-	struct cam_top_tpg_hw_info     *tpg_hw_info = NULL;
+	struct cam_top_tpg_hw_info     *tpg_hw_data = NULL;
 	uint32_t                        tpg_dev_idx;
 	int                             rc = 0;
-	struct platform_device *pdev = to_platform_device(dev);
 
-	CAM_DBG(CAM_ISP, "Binding TPG component");
+	CAM_DBG(CAM_ISP, "probe called");
 
 	tpg_hw_intf = kzalloc(sizeof(*tpg_hw_intf), GFP_KERNEL);
 	if (!tpg_hw_intf) {
@@ -37,14 +35,14 @@ static int cam_top_tpg_component_bind(struct device *dev,
 		goto err;
 	}
 
-	hw_info = kzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
-	if (!hw_info) {
+	tpg_hw_info = kzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
+	if (!tpg_hw_info) {
 		rc = -ENOMEM;
 		goto free_hw_intf;
 	}
 
-	tpg_hw = kzalloc(sizeof(struct cam_top_tpg_hw), GFP_KERNEL);
-	if (!tpg_hw) {
+	tpg_dev = kzalloc(sizeof(struct cam_top_tpg_hw), GFP_KERNEL);
+	if (!tpg_dev) {
 		rc = -ENOMEM;
 		goto free_hw_info;
 	}
@@ -66,25 +64,26 @@ static int cam_top_tpg_component_bind(struct device *dev,
 
 	tpg_hw_intf->hw_idx = tpg_dev_idx;
 	tpg_hw_intf->hw_type = CAM_ISP_HW_TYPE_TPG;
-	tpg_hw_intf->hw_priv = hw_info;
+	tpg_hw_intf->hw_priv = tpg_hw_info;
 
-	hw_info->core_info = tpg_hw;
-	hw_info->soc_info.pdev = pdev;
-	hw_info->soc_info.dev = &pdev->dev;
-	hw_info->soc_info.dev_name = tpg_dev_name;
-	hw_info->soc_info.index = tpg_dev_idx;
+	tpg_hw_info->core_info = tpg_dev;
+	tpg_hw_info->soc_info.pdev = pdev;
+	tpg_hw_info->soc_info.dev = &pdev->dev;
+	tpg_hw_info->soc_info.dev_name = tpg_dev_name;
+	tpg_hw_info->soc_info.index = tpg_dev_idx;
 
-	tpg_hw_info = (struct cam_top_tpg_hw_info  *)match_dev->data;
+	tpg_hw_data = (struct cam_top_tpg_hw_info  *)match_dev->data;
 	/* need to setup the pdev before call the tfe hw probe init */
-	tpg_hw->tpg_info = tpg_hw_info;
+	tpg_dev->tpg_info = tpg_hw_data;
 
-	rc = cam_top_tpg_probe_init(tpg_hw_intf, tpg_dev_idx);
+	rc = cam_top_tpg_hw_probe_init(tpg_hw_intf, tpg_dev_idx);
 	if (rc)
 		goto free_dev;
 
-	platform_set_drvdata(pdev, tpg_hw);
-	CAM_DBG(CAM_ISP, "TPG: %d component binded successfully",
+	platform_set_drvdata(pdev, tpg_dev);
+	CAM_DBG(CAM_ISP, "TPG:%d probe successful",
 		tpg_hw_intf->hw_idx);
+
 
 	if (tpg_hw_intf->hw_idx < CAM_TOP_TPG_HW_NUM_MAX)
 		cam_top_tpg_hw_list[tpg_hw_intf->hw_idx] = tpg_hw_intf;
@@ -94,56 +93,34 @@ static int cam_top_tpg_component_bind(struct device *dev,
 	return 0;
 
 free_dev:
-	kfree(tpg_hw);
+	kfree(tpg_dev);
 free_hw_info:
-	kfree(hw_info);
+	kfree(tpg_hw_info);
 free_hw_intf:
 	kfree(tpg_hw_intf);
 err:
 	return rc;
 }
 
-static void cam_top_tpg_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+int cam_top_tpg_remove(struct platform_device *pdev)
 {
 	struct cam_top_tpg_hw          *tpg_dev = NULL;
 	struct cam_hw_intf             *tpg_hw_intf;
-	struct platform_device *pdev = to_platform_device(dev);
-	struct cam_hw_info             *hw_info;
+	struct cam_hw_info             *tpg_hw_info;
 
 	tpg_dev = (struct cam_top_tpg_hw *)platform_get_drvdata(pdev);
 	tpg_hw_intf = tpg_dev->hw_intf;
-	hw_info = tpg_dev->hw_info;
+	tpg_hw_info = tpg_dev->hw_info;
 
-	CAM_DBG(CAM_ISP, "TPG:%d component unbound", tpg_dev->hw_intf->hw_idx);
-	cam_top_tpg_deinit(tpg_dev);
+	CAM_DBG(CAM_ISP, "TPG:%d remove",
+		tpg_dev->hw_intf->hw_idx);
+
+	cam_top_tpg_hw_deinit(tpg_dev);
 
 	/*release the tpg device memory */
 	kfree(tpg_dev);
-	kfree(hw_info);
+	kfree(tpg_hw_info);
 	kfree(tpg_hw_intf);
-}
-
-const static struct component_ops cam_top_tpg_component_ops = {
-	.bind = cam_top_tpg_component_bind,
-	.unbind = cam_top_tpg_component_unbind,
-};
-
-int cam_top_tpg_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_ISP, "Adding TPG component");
-	rc = component_add(&pdev->dev, &cam_top_tpg_component_ops);
-	if (rc)
-		CAM_ERR(CAM_ISP, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-
-int cam_top_tpg_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_top_tpg_component_ops);
 	return 0;
 }
 

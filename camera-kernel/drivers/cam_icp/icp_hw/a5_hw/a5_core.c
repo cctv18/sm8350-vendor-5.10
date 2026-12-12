@@ -13,14 +13,12 @@
 #include <linux/delay.h>
 #include <linux/timer.h>
 #include <linux/elf.h>
-#include <linux/iopoll.h>
 #include <media/cam_icp.h>
 #include "cam_io_util.h"
 #include "cam_a5_hw_intf.h"
 #include "cam_hw.h"
 #include "cam_hw_intf.h"
 #include "a5_core.h"
-#include "a5_reg.h"
 #include "a5_soc.h"
 #include "cam_soc_util.h"
 #include "cam_io_util.h"
@@ -29,11 +27,6 @@
 #include "cam_icp_hw_mgr_intf.h"
 #include "cam_cpas_api.h"
 #include "cam_debug_util.h"
-
-#define PC_POLL_DELAY_US 100
-#define PC_POLL_TIMEOUT_US 10000
-
-#define A5_GEN_PURPOSE_REG_OFFSET 0x40
 
 static int cam_a5_cpas_vote(struct cam_a5_device_core_info *core_info,
 	struct cam_icp_cpas_vote *cpas_vote)
@@ -199,22 +192,10 @@ static int32_t cam_a5_download_fw(void *device_priv)
 	pdev = soc_info->pdev;
 	cam_a5_soc_info = soc_info->soc_private;
 
-	if (cam_a5_soc_info->fw_name) {
-		CAM_INFO(CAM_ICP, "Downloading firmware %s",
-			cam_a5_soc_info->fw_name);
-		rc = request_firmware(&core_info->fw_elf,
-				cam_a5_soc_info->fw_name, &pdev->dev);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Failed to locate fw: %d", rc);
-			return rc;
-		}
-	} else {
-		rc = request_firmware(&core_info->fw_elf,
-				"CAMERA_ICP.elf", &pdev->dev);
-		if (rc) {
-			CAM_ERR(CAM_ICP, "Failed to locate fw: %d", rc);
-			return rc;
-		}
+	rc = request_firmware(&core_info->fw_elf, "CAMERA_ICP.elf", &pdev->dev);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "Failed to locate fw: %d", rc);
+		return rc;
 	}
 
 	if (!core_info->fw_elf) {
@@ -309,7 +290,6 @@ int cam_a5_init_hw(void *device_priv,
 	struct cam_a5_device_core_info *core_info = NULL;
 	struct a5_soc_info *a5_soc_info;
 	struct cam_icp_cpas_vote cpas_vote;
-	unsigned long flags;
 	int rc = 0;
 
 	if (!device_priv) {
@@ -369,10 +349,6 @@ int cam_a5_init_hw(void *device_priv,
 				ICP_SIERRA_A5_CSR_ACCESS);
 	}
 
-	spin_lock_irqsave(&a5_dev->hw_lock, flags);
-	a5_dev->hw_state = CAM_HW_STATE_POWER_UP;
-	spin_unlock_irqrestore(&a5_dev->hw_lock, flags);
-
 error:
 	return rc;
 }
@@ -383,7 +359,6 @@ int cam_a5_deinit_hw(void *device_priv,
 	struct cam_hw_info *a5_dev = device_priv;
 	struct cam_hw_soc_info *soc_info = NULL;
 	struct cam_a5_device_core_info *core_info = NULL;
-	unsigned long flags;
 	int rc = 0;
 
 	if (!device_priv) {
@@ -399,10 +374,6 @@ int cam_a5_deinit_hw(void *device_priv,
 		return -EINVAL;
 	}
 
-	spin_lock_irqsave(&a5_dev->hw_lock, flags);
-	a5_dev->hw_state = CAM_HW_STATE_POWER_DOWN;
-	spin_unlock_irqrestore(&a5_dev->hw_lock, flags);
-
 	rc = cam_a5_disable_soc_resources(soc_info);
 	if (rc)
 		CAM_ERR(CAM_ICP, "soc disable is failed: %d", rc);
@@ -417,69 +388,6 @@ int cam_a5_deinit_hw(void *device_priv,
 	return rc;
 }
 
-static int cam_a5_power_resume(struct cam_hw_info *a5_info, bool debug_enabled)
-{
-	uint32_t val = A5_CSR_FULL_CPU_EN;
-	void __iomem *base;
-	struct cam_hw_soc_info *soc_info = NULL;
-	struct a5_soc_info *a5_soc_info;
-
-	if (!a5_info) {
-		CAM_ERR(CAM_ICP, "invalid A5 device info");
-		return -EINVAL;
-	}
-
-	base = a5_info->soc_info.reg_map[A5_SIERRA_BASE].mem_base;
-	soc_info = &a5_info->soc_info;
-	a5_soc_info = soc_info->soc_private;
-
-	cam_io_w_mb(A5_CSR_A5_CPU_EN, base + ICP_SIERRA_A5_CSR_A5_CONTROL);
-	cam_io_w_mb(A5_CSR_FUNC_RESET, base + ICP_SIERRA_A5_CSR_NSEC_RESET);
-
-	if (debug_enabled)
-		val |= A5_CSR_FULL_DBG_EN;
-
-	cam_io_w_mb(val, base + ICP_SIERRA_A5_CSR_A5_CONTROL);
-	cam_io_w_mb(a5_soc_info->a5_qos_val,
-		base + ICP_SIERRA_A5_CSR_ACCESS);
-
-	CAM_DBG(CAM_ICP, "a5 qos-val : 0x%x",
-		cam_io_r_mb(base + ICP_SIERRA_A5_CSR_ACCESS));
-
-	return 0;
-}
-
-static int cam_a5_power_collapse(struct cam_hw_info *a5_info)
-{
-	uint32_t val, status = 0;
-	void __iomem *base;
-
-	if (!a5_info) {
-		CAM_ERR(CAM_ICP, "invalid A5 device info");
-		return -EINVAL;
-	}
-
-	base = a5_info->soc_info.reg_map[A5_SIERRA_BASE].mem_base;
-
-	/**
-	 * Need to poll here to confirm that FW has triggered WFI
-	 * and Host can then proceed. No interrupt is expected
-	 * from FW at this time.
-	 */
-	if (readl_poll_timeout(base + ICP_SIERRA_A5_CSR_A5_STATUS,
-				status, status & A5_CSR_A5_STANDBYWFI,
-				PC_POLL_DELAY_US, PC_POLL_TIMEOUT_US)) {
-		CAM_ERR(CAM_ICP, "WFI poll timed out: status=0x%08x", status);
-		return -ETIMEDOUT;
-	}
-
-	val = cam_io_r(base + ICP_SIERRA_A5_CSR_A5_CONTROL);
-	val &= ~(A5_CSR_A5_CPU_EN | A5_CSR_WAKE_UP_EN);
-	cam_io_w_mb(val, base + ICP_SIERRA_A5_CSR_A5_CONTROL);
-
-	return 0;
-}
-
 irqreturn_t cam_a5_irq(int irq_num, void *data)
 {
 	struct cam_hw_info *a5_dev = data;
@@ -492,14 +400,6 @@ irqreturn_t cam_a5_irq(int irq_num, void *data)
 		CAM_ERR(CAM_ICP, "Invalid cam_dev_info or query_cap args");
 		return IRQ_HANDLED;
 	}
-
-	spin_lock(&a5_dev->hw_lock);
-	if (a5_dev->hw_state == CAM_HW_STATE_POWER_DOWN) {
-		CAM_WARN(CAM_ICP, "ICP HW powered off");
-		spin_unlock(&a5_dev->hw_lock);
-		return IRQ_HANDLED;
-	}
-	spin_unlock(&a5_dev->hw_lock);
 
 	soc_info = &a5_dev->soc_info;
 	core_info = (struct cam_a5_device_core_info *)a5_dev->core_info;
@@ -526,49 +426,6 @@ irqreturn_t cam_a5_irq(int irq_num, void *data)
 	return IRQ_HANDLED;
 }
 
-void cam_a5_irq_raise(void *priv)
-{
-	struct cam_hw_info *a5_info = priv;
-
-	if (!a5_info) {
-		CAM_ERR(CAM_ICP, "invalid A5 device info");
-		return;
-	}
-
-	cam_io_w_mb(A5_HOSTINT,
-		a5_info->soc_info.reg_map[A5_SIERRA_BASE].mem_base +
-		ICP_SIERRA_A5_CSR_HOST2ICPINT);
-}
-
-void cam_a5_irq_enable(void *priv)
-{
-	struct cam_hw_info *a5_info = priv;
-
-	if (!a5_info) {
-		CAM_ERR(CAM_ICP, "invalid A5 device info");
-		return;
-	}
-
-	cam_io_w_mb(A5_WDT_WS0EN | A5_A2HOSTINTEN,
-		a5_info->soc_info.reg_map[A5_SIERRA_BASE].mem_base +
-		ICP_SIERRA_A5_CSR_A2HOSTINTEN);
-}
-
-void __iomem *cam_a5_iface_addr(void *priv)
-{
-	struct cam_hw_info *a5_info = priv;
-	void __iomem *base;
-
-	if (!a5_info) {
-		CAM_ERR(CAM_ICP, "invalid A5 device info");
-		return ERR_PTR(-EINVAL);
-	}
-
-	base = a5_info->soc_info.reg_map[A5_SIERRA_BASE].mem_base;
-
-	return base + A5_GEN_PURPOSE_REG_OFFSET;
-}
-
 int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 	void *cmd_args, uint32_t arg_size)
 {
@@ -588,7 +445,7 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 		return -EINVAL;
 	}
 
-	if (cmd_type >= CAM_ICP_CMD_MAX) {
+	if (cmd_type >= CAM_ICP_A5_CMD_MAX) {
 		CAM_ERR(CAM_ICP, "Invalid command : %x", cmd_type);
 		return -EINVAL;
 	}
@@ -598,16 +455,10 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 	hw_info = core_info->a5_hw_info;
 
 	switch (cmd_type) {
-	case CAM_ICP_CMD_FW_DOWNLOAD:
+	case CAM_ICP_A5_CMD_FW_DOWNLOAD:
 		rc = cam_a5_download_fw(device_priv);
 		break;
-	case CAM_ICP_CMD_POWER_COLLAPSE:
-		rc = cam_a5_power_collapse(a5_dev);
-		break;
-	case CAM_ICP_CMD_POWER_RESUME:
-		rc = cam_a5_power_resume(a5_dev, *((bool *)cmd_args));
-		break;
-	case CAM_ICP_CMD_SET_FW_BUF: {
+	case CAM_ICP_A5_CMD_SET_FW_BUF: {
 		struct cam_icp_a5_set_fw_buf_info *fw_buf_info = cmd_args;
 
 		if (!cmd_args) {
@@ -624,8 +475,8 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 			core_info->fw_buf_len);
 		break;
 	}
-	case CAM_ICP_SET_IRQ_CB: {
-		struct cam_icp_set_irq_cb *irq_cb = cmd_args;
+	case CAM_ICP_A5_SET_IRQ_CB: {
+		struct cam_icp_a5_set_irq_cb *irq_cb = cmd_args;
 
 		if (!cmd_args) {
 			CAM_ERR(CAM_ICP, "cmd args NULL");
@@ -639,15 +490,15 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 		break;
 	}
 
-	case CAM_ICP_SEND_INIT:
+	case CAM_ICP_A5_SEND_INIT:
 		hfi_send_system_cmd(HFI_CMD_SYS_INIT, 0, 0);
 		break;
 
-	case CAM_ICP_CMD_PC_PREP:
+	case CAM_ICP_A5_CMD_PC_PREP:
 		hfi_send_system_cmd(HFI_CMD_SYS_PC_PREP, 0, 0);
 		break;
 
-	case CAM_ICP_CMD_VOTE_CPAS: {
+	case CAM_ICP_A5_CMD_VOTE_CPAS: {
 		struct cam_icp_cpas_vote *cpas_vote = cmd_args;
 
 		if (!cmd_args) {
@@ -659,7 +510,7 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 		break;
 	}
 
-	case CAM_ICP_CMD_CPAS_START: {
+	case CAM_ICP_A5_CMD_CPAS_START: {
 		struct cam_icp_cpas_vote *cpas_vote = cmd_args;
 
 		if (!cmd_args) {
@@ -676,15 +527,15 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 		break;
 	}
 
-	case CAM_ICP_CMD_CPAS_STOP:
+	case CAM_ICP_A5_CMD_CPAS_STOP:
 		if (core_info->cpas_start) {
 			cam_cpas_stop(core_info->cpas_handle);
 			core_info->cpas_start = false;
 		}
 		break;
-	case CAM_ICP_CMD_UBWC_CFG: {
+	case CAM_ICP_A5_CMD_UBWC_CFG: {
 		struct a5_ubwc_cfg_ext *ubwc_cfg_ext = NULL;
-		uint32_t *disable_ubwc_comp;
+		uint32_t disable_ubwc_comp = 0;
 
 		a5_soc = soc_info->soc_private;
 		if (!a5_soc) {
@@ -692,12 +543,8 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 			return -EINVAL;
 		}
 
-		if (!cmd_args) {
-			CAM_ERR(CAM_ICP, "Invalid args");
-			return -EINVAL;
-		}
-
-		disable_ubwc_comp = (uint32_t *)cmd_args;
+		if (cmd_args && arg_size >= sizeof(disable_ubwc_comp))
+			disable_ubwc_comp = *((uint32_t *)cmd_args);
 
 		if (a5_soc->ubwc_config_ext) {
 			/* Invoke kernel API to determine DDR type */
@@ -715,22 +562,36 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 				ubwc_cfg_ext->ubwc_bps_fetch_cfg[index];
 			ubwc_bps_cfg[1] =
 				ubwc_cfg_ext->ubwc_bps_write_cfg[index];
-			if (*disable_ubwc_comp) {
+			if (disable_ubwc_comp) {
 				ubwc_ipe_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
 				ubwc_bps_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
-				CAM_DBG(CAM_ICP,
-					"Force disable UBWC compression, ubwc_ipe_cfg: 0x%x, ubwc_bps_cfg: 0x%x",
-					ubwc_ipe_cfg[1], ubwc_bps_cfg[1]);
 			}
+			CAM_INFO(CAM_ICP,
+				"UBWC cfg ext ddr_type:%u index:%u ipe:[0x%x,0x%x] bps:[0x%x,0x%x] disable_comp:%u",
+				ddr_type, index, ubwc_ipe_cfg[0], ubwc_ipe_cfg[1],
+				ubwc_bps_cfg[0], ubwc_bps_cfg[1],
+				disable_ubwc_comp);
 			rc = hfi_cmd_ubwc_config_ext(&ubwc_ipe_cfg[0],
 					&ubwc_bps_cfg[0]);
 		} else {
-			rc = hfi_cmd_ubwc_config(a5_soc->uconfig.ubwc_cfg);
+			uint32_t ubwc_cfg[ICP_UBWC_MAX];
+
+			memcpy(ubwc_cfg, a5_soc->uconfig.ubwc_cfg,
+				sizeof(ubwc_cfg));
+			if (disable_ubwc_comp)
+				ubwc_cfg[1] &= ~CAM_ICP_UBWC_COMP_EN;
+			CAM_INFO(CAM_ICP,
+				"UBWC cfg legacy [0x%x,0x%x]->[0x%x,0x%x] disable_comp:%u",
+				a5_soc->uconfig.ubwc_cfg[0],
+				a5_soc->uconfig.ubwc_cfg[1],
+				ubwc_cfg[0], ubwc_cfg[1],
+				disable_ubwc_comp);
+			rc = hfi_cmd_ubwc_config(ubwc_cfg);
 		}
 
 		break;
 	}
-	case CAM_ICP_CMD_CLK_UPDATE: {
+	case CAM_ICP_A5_CMD_CLK_UPDATE: {
 		int32_t clk_level = 0;
 		struct cam_ahb_vote ahb_vote;
 
@@ -754,7 +615,7 @@ int cam_a5_process_cmd(void *device_priv, uint32_t cmd_type,
 			core_info->cpas_handle, &ahb_vote);
 		break;
 	}
-	case CAM_ICP_CMD_HW_DUMP: {
+	case CAM_ICP_A5_CMD_HW_DUMP: {
 		struct cam_icp_hw_dump_args *dump_args = cmd_args;
 
 		rc = cam_a5_fw_dump(dump_args, core_info);

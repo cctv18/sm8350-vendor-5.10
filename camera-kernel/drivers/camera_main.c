@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <linux/module.h>
 #include <linux/build_bug.h>
@@ -13,7 +14,6 @@
 
 #include "cam_ife_csid_dev.h"
 #include "cam_vfe.h"
-#include "cam_sfe_dev.h"
 #include "cam_isp_dev.h"
 
 #include "cam_res_mgr_api.h"
@@ -23,12 +23,7 @@
 #include "cam_csiphy_dev.h"
 #include "cam_eeprom_dev.h"
 #include "cam_ois_dev.h"
-
-#if IS_REACHABLE(CONFIG_LEDS_QPNP_FLASH_V2) || \
-	IS_REACHABLE(CONFIG_LEDS_QTI_FLASH)
 #include "cam_flash_dev.h"
-#endif
-
 #include "a5_core.h"
 #include "ipe_core.h"
 #include "bps_core.h"
@@ -49,14 +44,11 @@
 #include "cam_custom_sub_mod_dev.h"
 
 #include "cam_debug_util.h"
-
 #include "ope_dev_intf.h"
-
-#include "cam_top_tpg.h"
+#include "cam_csid_ppi100.h"
 #include "cam_tfe_dev.h"
 #include "cam_tfe_csid530.h"
-#include "cam_csid_ppi100.h"
-#include "camera_main.h"
+#include "cam_top_tpg_v1.h"
 
 struct camera_submodule_component {
 	int (*init)(void);
@@ -88,13 +80,10 @@ static const struct camera_submodule_component camera_tfe[] = {
 
 static const struct camera_submodule_component camera_isp[] = {
 #ifdef CONFIG_SPECTRA_ISP
-	{&cam_top_tpg_init_module, &cam_top_tpg_exit_module},
+	{&cam_top_tpg_v1_init_module, &cam_top_tpg_v1_exit_module},
 	{&cam_ife_csid17x_init_module, &cam_ife_csid17x_exit_module},
 	{&cam_ife_csid_lite_init_module, &cam_ife_csid_lite_exit_module},
 	{&cam_vfe_init_module, &cam_vfe_exit_module},
-#ifdef CONFIG_SPECTRA_SFE
-	{&cam_sfe_init_module, &cam_sfe_exit_module},
-#endif
 	{&cam_isp_dev_init_module, &cam_isp_dev_exit_module},
 #endif
 };
@@ -108,10 +97,7 @@ static const struct camera_submodule_component camera_sensor[] = {
 	{&cam_sensor_driver_init, &cam_sensor_driver_exit},
 	{&cam_eeprom_driver_init, &cam_eeprom_driver_exit},
 	{&cam_ois_driver_init, &cam_ois_driver_exit},
-#if IS_REACHABLE(CONFIG_LEDS_QPNP_FLASH_V2) || \
-	IS_REACHABLE(CONFIG_LEDS_QTI_FLASH)
 	{&cam_flash_init_module, &cam_flash_exit_module},
-#endif
 #endif
 };
 
@@ -283,7 +269,7 @@ static int camera_init(void)
 		}
 	}
 
-	CAM_INFO(CAM_UTIL, "Spectra camera driver initialized");
+	CAM_INFO(CAM_UTIL, "Spectra camera driver initialized!");
 
 end_init:
 	return rc;

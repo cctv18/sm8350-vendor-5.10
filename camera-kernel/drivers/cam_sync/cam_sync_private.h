@@ -16,11 +16,8 @@
 #include <media/v4l2-subdev.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-ioctl.h>
-#include "cam_sync_api.h"
 
-#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-#include <synx_api.h>
-#endif
+#include "cam_sync_api.h"
 
 #ifdef CONFIG_CAM_SYNC_DBG
 #define CDBG(fmt, args...) pr_err(fmt, ##args)
@@ -184,8 +181,7 @@ struct cam_signalable_info {
  * @work_queue      : Work queue used for dispatching kernel callbacks
  * @cam_sync_eventq : Event queue used to dispatch user payloads to user space
  * @bitmap          : Bitmap representation of all sync objects
- * @params          : Parameters for synx call back registration
- * @version         : version support
+ * @version         : Version of the v4l2 event interface in use
  */
 struct sync_device {
 	struct video_device *vdev;
@@ -199,9 +195,6 @@ struct sync_device {
 	struct v4l2_fh *cam_sync_eventq;
 	spinlock_t cam_sync_eventq_lock;
 	DECLARE_BITMAP(bitmap, CAM_SYNC_MAX_OBJS);
-#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-	struct synx_register_params params;
-#endif
 	uint32_t version;
 };
 

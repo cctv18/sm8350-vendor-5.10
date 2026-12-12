@@ -1,23 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_ISP_CONTEXT_H_
 #define _CAM_ISP_CONTEXT_H_
 
 
-#include <linux/spinlock.h>
+#include <linux/spinlock_types.h>
 #include <media/cam_isp.h>
 #include <media/cam_defs.h>
 #include <media/cam_tfe.h>
 
 #include "cam_context.h"
 #include "cam_isp_hw_mgr_intf.h"
-#include "cam_req_mgr_workq.h"
-
-#define CAM_IFE_QTIMER_MUL_FACTOR        10000
-#define CAM_IFE_QTIMER_DIV_FACTOR        192
 
 /*
  * Maximum hw resource - This number is based on the maximum
@@ -28,6 +25,11 @@
 
 /* max requests per ctx for isp */
 #define CAM_ISP_CTX_REQ_MAX                     8
+/*
+ * Maximum configuration entry size  - This is based on the
+ * worst case DUAL IFE use case plus some margin.
+ */
+#define CAM_ISP_CTX_CFG_MAX                     25
 
 /*
  * Maximum entries in state monitoring array for error logging
@@ -133,34 +135,26 @@ struct cam_isp_ctx_irq_ops {
 /**
  * struct cam_isp_ctx_req - ISP context request object
  *
- * @base:                      Common request object ponter
- * @cfg:                       ISP hardware configuration array
- * @num_cfg:                   Number of ISP hardware configuration entries
- * @fence_map_out:             Output fence mapping array
- * @num_fence_map_out:         Number of the output fence map
- * @fence_map_in:              Input fence mapping array
- * @num_fence_map_in:          Number of input fence map
- * @num_acked:                 Count to track acked entried for output.
- *                             If count equals the number of fence out, it means
- *                             the request has been completed.
- * @num_deferred_acks:         Number of buf_dones/acks that are deferred to
- *                             handle or signalled in special scenarios.
- *                             Increment this count instead of num_acked and
- *                             handle the events later where eventually
- *                             increment num_acked.
- * @deferred_fence_map_index   Saves the indices of fence_map_out for which
- *                             handling of buf_done is deferred.
- * @bubble_report:             Flag to track if bubble report is active on
- *                             current request
- * @hw_update_data:            HW update data for this request
- * @event_timestamp:           Timestamp for different stage of request
- * @reapply:                   True if reapplying after bubble
- * @cdm_reset_before_apply:    For bubble re-apply when buf done not coming set
- *                             to True
+ * @base:                  Common request object ponter
+ * @cfg:                   ISP hardware configuration array
+ * @num_cfg:               Number of ISP hardware configuration entries
+ * @fence_map_out:         Output fence mapping array
+ * @num_fence_map_out:     Number of the output fence map
+ * @fence_map_in:          Input fence mapping array
+ * @num_fence_map_in:      Number of input fence map
+ * @num_acked:             Count to track acked entried for output.
+ *                         If count equals the number of fence out, it means
+ *                         the request has been completed.
+ * @bubble_report:         Flag to track if bubble report is active on
+ *                         current request
+ * @hw_update_data:        HW update data for this request
+ * @event_timestamp:       Timestamp for different stage of request
+ * @reapply:               True if reapplying after bubble
  *
  */
 struct cam_isp_ctx_req {
 	struct cam_ctx_request               *base;
+
 	struct cam_hw_update_entry            cfg[CAM_ISP_CTX_CFG_MAX];
 	uint32_t                              num_cfg;
 	struct cam_hw_fence_map_entry         fence_map_out
@@ -169,15 +163,12 @@ struct cam_isp_ctx_req {
 	struct cam_hw_fence_map_entry         fence_map_in[CAM_ISP_CTX_RES_MAX];
 	uint32_t                              num_fence_map_in;
 	uint32_t                              num_acked;
-	uint32_t                              num_deferred_acks;
-	uint32_t                  deferred_fence_map_index[CAM_ISP_CTX_RES_MAX];
 	int32_t                               bubble_report;
 	struct cam_isp_prepare_hw_update_data hw_update_data;
 	ktime_t                               event_timestamp
 		[CAM_ISP_CTX_EVENT_MAX];
 	bool                                  bubble_detected;
 	bool                                  reapply;
-	bool                                  cdm_reset_before_apply;
 };
 
 /**
@@ -237,20 +228,20 @@ struct cam_isp_context_event_record {
  * @substate_actiavted:        Current substate for the activated state.
  * @process_bubble:            Atomic variable to check if ctx is still
  *                             processing bubble.
+ * @bubble_frame_cnt:          Count number of frames since the req is in bubble
  * @substate_machine:          ISP substate machine for external interface
  * @substate_machine_irq:      ISP substate machine for irq handling
  * @req_base:                  Common request object storage
  * @req_isp:                   ISP private request object storage
  * @hw_ctx:                    HW object returned by the acquire device command
  * @sof_timestamp_val:         Captured time stamp value at sof hw event
+ * @last_sof_timestamp:        Time stamp value for last SOF event
  * @boot_timestamp:            Boot time stamp for a given req_id
  * @active_req_cnt:            Counter for the active request
  * @reported_req_id:           Last reported request id
  * @subscribe_event:           The irq event mask that CRM subscribes to, IFE
  *                             will invoke CRM cb at those event.
  * @last_applied_req_id:       Last applied request id
- * @last_sof_timestamp:        SOF timestamp of the last frame
- * @bubble_frame_cnt:          Count of the frame after bubble
  * @state_monitor_head:        Write index to the state monitoring array
  * @req_info                   Request id information about last buf done
  * @cam_isp_ctx_state_monitor: State monitoring array
@@ -258,21 +249,11 @@ struct cam_isp_context_event_record {
  * @event_record:              Event record array
  * @rdi_only_context:          Get context type information.
  *                             true, if context is rdi only context
- * @offline_context:           Indicate whether context is for offline IFE
  * @hw_acquired:               Indicate whether HW resources are acquired
  * @init_received:             Indicate whether init config packet is received
  * @split_acquire:             Indicate whether a separate acquire is expected
- * @custom_enabled:            Custom HW enabled for this ctx
- * @use_frame_header_ts:       Use frame header for qtimer ts
- * @support_consumed_addr:     Indicate whether HW has last consumed addr reg
- * @apply_in_progress          Whether request apply is in progress
  * @init_timestamp:            Timestamp at which this context is initialized
- * @isp_device_type:           ISP device type
- * @rxd_epoch:                 Indicate whether epoch has been received. Used to
- *                             decide whether to apply request in offline ctx
- * @workq:                     Worker thread for offline ife
- * @trigger_id:                ID provided by CRM for each ctx on the link
- * @last_bufdone_err_apply_req_id:  last bufdone error apply request id
+ * @isp_device_type            ISP device type
  *
  */
 struct cam_isp_context {
@@ -282,6 +263,7 @@ struct cam_isp_context {
 	uint32_t                         frame_id_meta;
 	uint32_t                         substate_activated;
 	atomic_t                         process_bubble;
+	uint32_t                         bubble_frame_cnt;
 	struct cam_ctx_ops              *substate_machine;
 	struct cam_isp_ctx_irq_ops      *substate_machine_irq;
 
@@ -290,13 +272,12 @@ struct cam_isp_context {
 
 	void                            *hw_ctx;
 	uint64_t                         sof_timestamp_val;
+	uint64_t                         last_sof_timestamp;
 	uint64_t                         boot_timestamp;
 	int32_t                          active_req_cnt;
 	int64_t                          reported_req_id;
 	uint32_t                         subscribe_event;
 	int64_t                          last_applied_req_id;
-	uint64_t                         last_sof_timestamp;
-	uint32_t                         bubble_frame_cnt;
 	atomic64_t                       state_monitor_head;
 	struct cam_isp_context_state_monitor cam_isp_ctx_state_monitor[
 		CAM_ISP_CTX_STATE_MONITOR_MAX_ENTRIES];
@@ -306,20 +287,11 @@ struct cam_isp_context {
 	struct cam_isp_context_event_record   event_record[
 		CAM_ISP_CTX_EVENT_MAX][CAM_ISP_CTX_EVENT_RECORD_MAX_ENTRIES];
 	bool                                  rdi_only_context;
-	bool                                  offline_context;
 	bool                                  hw_acquired;
 	bool                                  init_received;
 	bool                                  split_acquire;
-	bool                                  custom_enabled;
-	bool                                  use_frame_header_ts;
-	bool                                  support_consumed_addr;
-	atomic_t                              apply_in_progress;
 	unsigned int                          init_timestamp;
 	uint32_t                              isp_device_type;
-	atomic_t                              rxd_epoch;
-	struct cam_req_mgr_core_workq        *workq;
-	int32_t                               trigger_id;
-	int64_t                               last_bufdone_err_apply_req_id;
 };
 
 /**

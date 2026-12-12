@@ -23,7 +23,7 @@
 #define CAM_ICP_ROLE_PARENT     1
 #define CAM_ICP_ROLE_CHILD      2
 
-#define CAM_FRAME_CMD_MAX       40
+#define CAM_FRAME_CMD_MAX       20
 
 #define CAM_MAX_OUT_RES         6
 #define CAM_MAX_IN_RES          8
@@ -207,7 +207,6 @@ struct hfi_frame_process_info {
  * @clk_rate: Supported clock rates for the context
  * @num_paths: Number of valid AXI paths
  * @axi_path: ctx based per path bw vote
- * @bw_included: Whether bw of this context is included in overal voting
  */
 struct cam_ctx_clk_info {
 	uint32_t curr_fc;
@@ -219,7 +218,6 @@ struct cam_ctx_clk_info {
 	int32_t clk_rate[CAM_MAX_VOTE];
 	uint32_t num_paths;
 	struct cam_axi_per_path_bw_vote axi_path[CAM_ICP_MAX_PER_PATH_VOTES];
-	bool bw_included;
 };
 /**
  * struct cam_icp_hw_ctx_data
@@ -265,6 +263,15 @@ struct cam_icp_hw_ctx_data {
 	uint32_t watch_dog_reset_counter;
 	struct cam_icp_acquire_dev_info icp_dev_io_info;
 	uint64_t last_flush_req;
+	uint64_t dbg_dump_req;
+	uint32_t dbg_dump_handle[2];
+	uint32_t dbg_dump_off[2];
+	uint32_t dbg_dump_stride;
+	uint32_t dbg_dump_slice;
+	uint32_t dbg_dump_w;
+	uint32_t dbg_dump_h;
+	uint32_t dbg_dump_fmt;
+	bool dbg_dump_valid;
 };
 
 /**
@@ -352,7 +359,6 @@ struct cam_icp_clk_info {
  * @bps_dev_intf: Device interface for BPS
  * @ipe_clk_state: IPE clock state flag
  * @bps_clk_state: BPS clock state flag
- * @disable_ubwc_comp: Disable UBWC compression
  * @recovery: Flag to validate if in previous session FW
  *            reported a fatal error or wdt. If set FW is
  *            re-downloaded for new camera session.
@@ -374,7 +380,7 @@ struct cam_icp_hw_mgr {
 	struct cam_req_mgr_core_workq *timer_work;
 	uint32_t msg_buf[ICP_MSG_BUF_SIZE];
 	uint32_t dbg_buf[ICP_DBG_BUF_SIZE];
-	struct completion icp_complete;
+	struct completion a5_complete;
 	struct hfi_cmd_work_data *cmd_work_data;
 	struct hfi_msg_work_data *msg_work_data;
 	struct hfi_msg_work_data *timer_work_data;
@@ -382,26 +388,26 @@ struct cam_icp_hw_mgr {
 	uint32_t ipe_ctxt_cnt;
 	uint32_t bps_ctxt_cnt;
 	struct dentry *dentry;
+	bool a5_debug;
 	bool icp_pc_flag;
 	bool ipe_bps_pc_flag;
 	uint64_t icp_debug_clk;
 	uint64_t icp_default_clk;
 	struct cam_icp_clk_info clk_info[ICP_CLK_HW_MAX];
 	bool secure_mode;
-	bool icp_jtag_debug;
-	u64 icp_debug_type;
-	u64 icp_dbg_lvl;
-	u64 icp_fw_dump_lvl;
+	bool a5_jtag_debug;
+	u64 a5_debug_type;
+	u64 a5_dbg_lvl;
+	u64 a5_fw_dump_lvl;
 	bool ipe0_enable;
 	bool ipe1_enable;
 	bool bps_enable;
-	struct cam_hw_intf *icp_dev_intf;
+	struct cam_hw_intf *a5_dev_intf;
 	struct cam_hw_intf *ipe0_dev_intf;
 	struct cam_hw_intf *ipe1_dev_intf;
 	struct cam_hw_intf *bps_dev_intf;
 	bool ipe_clk_state;
 	bool bps_clk_state;
-	bool disable_ubwc_comp;
 	atomic_t recovery;
 };
 

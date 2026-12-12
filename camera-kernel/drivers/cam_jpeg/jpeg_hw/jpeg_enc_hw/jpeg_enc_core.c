@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/of.h>
@@ -202,7 +202,6 @@ irqreturn_t cam_jpeg_enc_irq(int irq_num, void *data)
 	if (CAM_JPEG_HW_IRQ_IS_FRAME_DONE(irq_status, hw_info)) {
 		spin_lock(&jpeg_enc_dev->hw_lock);
 		if (core_info->core_state == CAM_JPEG_ENC_CORE_READY) {
-			CAM_TRACE(CAM_JPEG, "FrameDone IRQ");
 			encoded_size = cam_io_r_mb(mem_base +
 			core_info->jpeg_enc_hw_info->reg_offset.encode_size);
 			if (core_info->irq_cb.jpeg_hw_mgr_cb) {
@@ -357,7 +356,24 @@ int cam_jpeg_enc_start_hw(void *data,
 	}
 	spin_unlock_irqrestore(&jpeg_enc_dev->hw_lock, flags);
 
-	CAM_DBG(CAM_JPEG, "Starting JPEG ENC");
+	CAM_INFO(CAM_JPEG,
+		"ENCREG ver:%08x fe:%08x yp:%08x yo:%08x up:%08x uo:%08x ys:%08x yst:%08x us:%08x ust:%08x ei:%08x cH0:%08x cH1:%08x cV0:%08x cV1:%08x",
+		cam_io_r_mb(mem_base + 0x00),
+		cam_io_r_mb(mem_base + 0x24),
+		cam_io_r_mb(mem_base + 0x38),
+		cam_io_r_mb(mem_base + 0x3c),
+		cam_io_r_mb(mem_base + 0x44),
+		cam_io_r_mb(mem_base + 0x48),
+		cam_io_r_mb(mem_base + 0x60),
+		cam_io_r_mb(mem_base + 0x64),
+		cam_io_r_mb(mem_base + 0x68),
+		cam_io_r_mb(mem_base + 0x6c),
+		cam_io_r_mb(mem_base + 0x140),
+		cam_io_r_mb(mem_base + 0x2ec),
+		cam_io_r_mb(mem_base + 0x2f0),
+		cam_io_r_mb(mem_base + 0x2f8),
+		cam_io_r_mb(mem_base + 0x2fc));
+
 	cam_io_w_mb(hw_info->reg_val.hw_cmd_start,
 		mem_base + hw_info->reg_offset.hw_cmd);
 
@@ -498,9 +514,7 @@ int cam_jpeg_enc_process_cmd(void *device_priv, uint32_t cmd_type,
 {
 	struct cam_hw_info *jpeg_enc_dev = device_priv;
 	struct cam_jpeg_enc_device_core_info *core_info = NULL;
-	struct cam_jpeg_match_pid_args       *match_pid_mid = NULL;
-	uint32_t    *num_pid = NULL;
-	int i, rc = 0;
+	int rc;
 
 	if (!device_priv) {
 		CAM_ERR(CAM_JPEG, "Invalid arguments");
@@ -541,47 +555,6 @@ int cam_jpeg_enc_process_cmd(void *device_priv, uint32_t cmd_type,
 			cmd_args);
 		break;
 	}
-	case CAM_JPEG_CMD_GET_NUM_PID:
-		if (!cmd_args) {
-			CAM_ERR(CAM_JPEG, "cmd args NULL");
-			return -EINVAL;
-		}
-
-		num_pid = (uint32_t    *)cmd_args;
-		*num_pid = core_info->num_pid;
-
-		break;
-	case CAM_JPEG_CMD_MATCH_PID_MID:
-		match_pid_mid = (struct cam_jpeg_match_pid_args *)cmd_args;
-
-		if (!cmd_args) {
-			CAM_ERR(CAM_JPEG, "cmd args NULL");
-			return -EINVAL;
-		}
-
-		for (i = 0 ; i < core_info->num_pid; i++) {
-			if (core_info->pid[i] == match_pid_mid->pid)
-				break;
-		}
-
-		if (i == core_info->num_pid)
-			match_pid_mid->pid_match_found = false;
-		else
-			match_pid_mid->pid_match_found = true;
-
-		if (match_pid_mid->pid_match_found) {
-			if (match_pid_mid->fault_mid == core_info->rd_mid) {
-				match_pid_mid->match_res =
-					CAM_JPEG_ENC_INPUT_IMAGE;
-			} else if (match_pid_mid->fault_mid ==
-				core_info->wr_mid) {
-				match_pid_mid->match_res =
-					CAM_JPEG_ENC_OUTPUT_IMAGE;
-			} else
-				match_pid_mid->pid_match_found = false;
-		}
-
-		break;
 	default:
 		rc = -EINVAL;
 		break;

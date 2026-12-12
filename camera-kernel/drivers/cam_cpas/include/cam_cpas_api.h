@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_CPAS_API_H_
@@ -20,10 +20,6 @@
 #define CAM_CPAS_MAX_PATHS_PER_CLIENT 15
 #define CAM_CPAS_API_PATH_DATA_STD_START 512
 
-/* Qos Selection mask */
-#define CAM_CPAS_QOS_DEFAULT_SETTINGS_MASK 0x1
-#define CAM_CPAS_QOS_CUSTOM_SETTINGS_MASK  0x2
-
 /**
  * enum cam_cpas_reg_base - Enum for register base identifier. These
  *                          are the identifiers used in generic register
@@ -33,90 +29,7 @@ enum cam_cpas_reg_base {
 	CAM_CPAS_REG_CPASTOP,
 	CAM_CPAS_REG_CAMNOC,
 	CAM_CPAS_REG_CAMSS,
-	CAM_CPAS_REG_RPMH,
 	CAM_CPAS_REG_MAX
-};
-
-/**
- * enum cam_cpas_hw_index  - Enum for identify HW index
- */
-enum cam_cpas_hw_index {
-	CAM_CPAS_HW_IDX_ANY = 0,
-	CAM_CPAS_HW_IDX_0 = 1<<0,
-	CAM_CPAS_HW_IDX_1 = 1<<1,
-	CAM_CPAS_HW_IDX_2 = 1<<2,
-	CAM_CPAS_HW_IDX_3 = 1<<3,
-	CAM_CPAS_HW_IDX_4 = 1<<4,
-	CAM_CPAS_HW_IDX_5 = 1<<5,
-	CAM_CPAS_HW_IDX_6 = 1<<6,
-	CAM_CPAS_HW_IDX_7 = 1<<7,
-	CAM_CPAS_HW_IDX_MAX = 1<<8
-};
-
-/**
- * enum cam_cpas_camera_version Enum for Titan Camera Versions
- */
-enum cam_cpas_camera_version {
-	CAM_CPAS_CAMERA_VERSION_NONE = 0,
-	CAM_CPAS_CAMERA_VERSION_150  = 0x00010500,
-	CAM_CPAS_CAMERA_VERSION_170  = 0x00010700,
-	CAM_CPAS_CAMERA_VERSION_175  = 0x00010705,
-	CAM_CPAS_CAMERA_VERSION_480  = 0x00040800,
-	CAM_CPAS_CAMERA_VERSION_520  = 0x00050200,
-	CAM_CPAS_CAMERA_VERSION_540  = 0x00050400,
-	CAM_CPAS_CAMERA_VERSION_580  = 0x00050800,
-	CAM_CPAS_CAMERA_VERSION_545  = 0x00050405,
-	CAM_CPAS_CAMERA_VERSION_570  = 0x00050700,
-	CAM_CPAS_CAMERA_VERSION_680  = 0x00060800,
-	CAM_CPAS_CAMERA_VERSION_165  = 0x00010605,
-	CAM_CPAS_CAMERA_VERSION_MAX
-};
-
-/**
- * enum cam_cpas_version Enum for Titan CPAS Versions
- */
-enum cam_cpas_version {
-	CAM_CPAS_VERSION_NONE = 0,
-	CAM_CPAS_VERSION_100  = 0x10000000,
-	CAM_CPAS_VERSION_101  = 0x10000001,
-	CAM_CPAS_VERSION_110  = 0x10010000,
-	CAM_CPAS_VERSION_120  = 0x10020000,
-	CAM_CPAS_VERSION_130  = 0x10030000,
-	CAM_CPAS_VERSION_200  = 0x20000000,
-	CAM_CPAS_VERSION_MAX
-};
-
-/**
- * enum cam_cpas_camera_version_map_id Enum for camera version map id
- * This enum is mapped with cam_cpas_camera_version
- */
-enum cam_cpas_camera_version_map_id {
-	CAM_CPAS_CAMERA_VERSION_ID_150  = 0x0,
-	CAM_CPAS_CAMERA_VERSION_ID_170  = 0x1,
-	CAM_CPAS_CAMERA_VERSION_ID_175  = 0x2,
-	CAM_CPAS_CAMERA_VERSION_ID_480  = 0x3,
-	CAM_CPAS_CAMERA_VERSION_ID_580  = 0x4,
-	CAM_CPAS_CAMERA_VERSION_ID_520  = 0x5,
-	CAM_CPAS_CAMERA_VERSION_ID_540  = 0x6,
-	CAM_CPAS_CAMERA_VERSION_ID_545  = 0x7,
-	CAM_CPAS_CAMERA_VERSION_ID_570  = 0x8,
-	CAM_CPAS_CAMERA_VERSION_ID_680  = 0x9,
-	CAM_CPAS_CAMERA_VERSION_ID_165  = 0xA,
-	CAM_CPAS_CAMERA_VERSION_ID_MAX
-};
-
-/**
- * enum cam_cpas_version_map_id Enum for cpas version map id
- * This enum is mapped with cam_cpas_version
- */
-enum cam_cpas_version_map_id {
-	CAM_CPAS_VERSION_ID_100  = 0x0,
-	CAM_CPAS_VERSION_ID_101  = 0x1,
-	CAM_CPAS_VERSION_ID_110  = 0x2,
-	CAM_CPAS_VERSION_ID_120  = 0x3,
-	CAM_CPAS_VERSION_ID_130  = 0x4,
-	CAM_CPAS_VERSION_ID_200  = 0x5,
-	CAM_CPAS_VERSION_ID_MAX
 };
 
 /**
@@ -138,10 +51,18 @@ enum cam_cpas_hw_version {
 	CAM_CPAS_TITAN_580_V100 = 0x580100,
 	CAM_CPAS_TITAN_540_V100 = 0x540100,
 	CAM_CPAS_TITAN_520_V100 = 0x520100,
-	CAM_CPAS_TITAN_545_V100 = 0x545100,
+	CAM_CPAS_TITAN_545_V110 = 0x545110,
 	CAM_CPAS_TITAN_570_V200 = 0x570200,
-	CAM_CPAS_TITAN_680_V100 = 0x680100,
 	CAM_CPAS_TITAN_MAX
+};
+
+/**
+ * enum cam_cpas_hw_soc_id - Enum for Titan soc id
+ */
+enum cam_cpas_hw_soc_id {
+	CAM_CPAS_TITAN_SOC_ID_507 = 507,
+	CAM_CPAS_TITAN_SOC_ID_518 = 518,
+	CAM_CPAS_TITAN_SOC_ID_MAX
 };
 
 /**
@@ -152,8 +73,6 @@ enum cam_cpas_hw_version {
  *                              observed at any slave port is logged into
  *                              the error logger register and an IRQ is
  *                              triggered
- * @CAM_CAMNOC_IRQ_IFE_UBWC_ENCODE_ERROR      : Triggered if any error detected
- *                                              in the IFE UBWC encoder instance
  * @CAM_CAMNOC_IRQ_IFE_UBWC_STATS_ENCODE_ERROR: Triggered if any error detected
  *                                              in the IFE UBWC-Stats encoder
  *                                              instance
@@ -167,20 +86,11 @@ enum cam_cpas_hw_version {
  * @CAM_CAMNOC_IRQ_IFE1_WR_UBWC_ENCODE_ERROR  : Triggered if any error detected
  *                                            in the IFE1 UBWC encoder
  *                                            instance
- * @CAM_CAMNOC_IRQ_IPE_UBWC_ENCODE_ERROR    : Triggered if any error detected
- *                                            in the IPE write path encoder
- *                                            instance
- * @CAM_CAMNOC_IRQ_BPS_UBWC_ENCODE_ERROR    : Triggered if any error detected
- *                                            in the BPS write path encoder
- *                                            instance
  * @CAM_CAMNOC_IRQ_IPE1_BPS_UBWC_DECODE_ERROR: Triggered if any error detected
  *                                             in the IPE1/BPS read path decoder
  *                                             instance
  * @CAM_CAMNOC_IRQ_IPE0_UBWC_DECODE_ERROR    : Triggered if any error detected
  *                                             in the IPE0 read path decoder
- *                                             instance
- * @CAM_CAMNOC_IRQ_IPE1_UBWC_DECODE_ERROR    : Triggered if any error detected
- *                                             in the IPE1 read path decoder
  *                                             instance
  * @CAM_CAMNOC_IRQ_IPE_BPS_UBWC_DECODE_ERROR: Triggered if any error detected
  *                                            in the IPE/BPS UBWC decoder
@@ -193,18 +103,13 @@ enum cam_cpas_hw_version {
  */
 enum cam_camnoc_irq_type {
 	CAM_CAMNOC_IRQ_SLAVE_ERROR,
-	CAM_CAMNOC_IRQ_IFE_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IFE_UBWC_STATS_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_IFE_UBWC_STATS_1_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IFE02_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IFE13_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IFE0_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IFE1_WRITE_UBWC_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_IPE_UBWC_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_BPS_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE1_BPS_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE0_UBWC_DECODE_ERROR,
-	CAM_CAMNOC_IRQ_IPE1_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_AHB_TIMEOUT,
@@ -613,7 +518,6 @@ int cam_cpas_reg_read(
  * @camera_version : Camera platform version
  * @cpas_version   : Camera cpas version
  * @cam_caps       : Camera capability
- * @cam_fuse_info  : Camera fuse info
  *
  * @return 0 on success.
  *
@@ -636,22 +540,7 @@ int cam_cpas_get_hw_info(
  *
  */
 int cam_cpas_get_cpas_hw_version(
-	uint32_t				 *hw_version);
-
-/**
- * cam_cpas_get_camnoc_fifo_fill_level_info()
- *
- * @brief: API to get camera camnoc hw version
- *
- * @cpas_version: hw version
- * @client_handle: cpas client handle
- *
- * @return 0 on success.
- *
- */
-int cam_cpas_get_camnoc_fifo_fill_level_info(
-	uint32_t                               cpas_version,
-	uint32_t                               client_handle);
+	uint32_t  *hw_version);
 
 /**
  * cam_cpas_is_feature_supported()
@@ -660,15 +549,14 @@ int cam_cpas_get_camnoc_fifo_fill_level_info(
  *
  * @flag  : Camera hw features to check
  *
- * @hw_map : To indicate which HWs are supported
+ * @hw_id  : HW id index, if hw id is not valid feature, send zero
  *
- * @fule_val : Return fule value in case of value type feature
- *
- * @return 1 if feature is supported
+ * @return true if feature is supported
+ *         false if feature is not supported
  *
  */
-bool cam_cpas_is_feature_supported(uint32_t flag, uint32_t hw_map,
-	uint32_t *fuse_val);
+bool cam_cpas_is_feature_supported(uint32_t flag,
+	uint32_t hw_id);
 
 /**
  * cam_cpas_axi_util_path_type_to_string()
@@ -706,46 +594,5 @@ const char *cam_cpas_axi_util_trans_type_to_string(
  *
  */
 void cam_cpas_log_votes(void);
-
-/**
- * cam_cpas_select_qos_settings()
- *
- * @brief: API to select specific qos settings based on usecase requirements
- *
- * @return 0 on success.
- *
- */
-int cam_cpas_select_qos_settings(uint32_t selection_mask);
-
-/**
- * cam_cpas_notify_event()
- *
- * @brief: API that clients can notify about their events. CPAS save the event
- *         and any other useful information related to this event. This will
- *         be printed while cpas state dump - cam_cpas_log_votes.
- *         One such example is IFE notifiying SOF or EPOCH to cpas and cpas
- *         saving axi clock information (camnoc_axi, mnoc_hf) at that point
- *         and printing latest history on IFE overflow.
- *
- * @identifier_string: Identifier string passed by caller
- * @identifier_value: Identifier value passed by caller
- */
-int cam_cpas_notify_event(const char *identifier_string,
-	int32_t identifier_value);
-
-/*
- * cam_cpas_hw_get_camnoc_fill_level_info()
- *
- * @brief: API to get camnoc info
- *
- * @cpas_version: cpas hw version
- * @client_handle: cpas client handle
- *
- * @return 0 on success.
- *
- */
-int cam_cpas_hw_get_camnoc_fill_level_info(
-	uint32_t cpas_version,
-	uint32_t client_handle);
 
 #endif /* _CAM_CPAS_API_H_ */

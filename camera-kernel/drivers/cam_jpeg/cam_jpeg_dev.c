@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/delay.h>
@@ -15,27 +15,28 @@
 #include "cam_jpeg_dev.h"
 #include "cam_debug_util.h"
 #include "cam_smmu_api.h"
-#include "camera_main.h"
 
 #define CAM_JPEG_DEV_NAME "cam-jpeg"
 
 static struct cam_jpeg_dev g_jpeg_dev;
 
 static void cam_jpeg_dev_iommu_fault_handler(
-	struct cam_smmu_pf_info *pf_info)
+	struct iommu_domain *domain, struct device *dev, unsigned long iova,
+	int flags, void *token, uint32_t buf_info)
 {
 	int i = 0;
 	struct cam_node *node = NULL;
 
-	if (!pf_info || !pf_info->token) {
-		CAM_ERR(CAM_ISP, "invalid token in page handler cb");
+	if (!token) {
+		CAM_ERR(CAM_JPEG, "invalid token in page handler cb");
 		return;
 	}
 
-	node = (struct cam_node *)pf_info->token;
+	node = (struct cam_node *)token;
 
 	for (i = 0; i < node->ctx_size; i++)
-		cam_context_dump_pf_info(&(node->ctx_list[i]), pf_info);
+		cam_context_dump_pf_info(&(node->ctx_list[i]), iova,
+			buf_info);
 }
 
 static const struct of_device_id cam_jpeg_dt_match[] = {
@@ -48,10 +49,12 @@ static const struct of_device_id cam_jpeg_dt_match[] = {
 static int cam_jpeg_subdev_open(struct v4l2_subdev *sd,
 	struct v4l2_subdev_fh *fh)
 {
+	cam_req_mgr_rwsem_read_op(CAM_SUBDEV_LOCK);
 
 	mutex_lock(&g_jpeg_dev.jpeg_mutex);
 	g_jpeg_dev.open_cnt++;
 	mutex_unlock(&g_jpeg_dev.jpeg_mutex);
+	cam_req_mgr_rwsem_read_op(CAM_SUBDEV_UNLOCK);
 
 	return 0;
 }
@@ -91,15 +94,32 @@ static const struct v4l2_subdev_internal_ops cam_jpeg_subdev_internal_ops = {
 	.open = cam_jpeg_subdev_open,
 };
 
-static int cam_jpeg_dev_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_jpeg_dev_remove(struct platform_device *pdev)
+{
+	int rc;
+	int i;
+
+	for (i = 0; i < CAM_JPEG_CTX_MAX; i++) {
+		rc = cam_jpeg_context_deinit(&g_jpeg_dev.ctx_jpeg[i]);
+		if (rc)
+			CAM_ERR(CAM_JPEG, "JPEG context %d deinit failed %d",
+				i, rc);
+	}
+
+	rc = cam_subdev_remove(&g_jpeg_dev.sd);
+	if (rc)
+		CAM_ERR(CAM_JPEG, "Unregister failed %d", rc);
+
+	return rc;
+}
+
+static int cam_jpeg_dev_probe(struct platform_device *pdev)
 {
 	int rc;
 	int i;
 	struct cam_hw_mgr_intf hw_mgr_intf;
 	struct cam_node *node;
 	int iommu_hdl = -1;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	g_jpeg_dev.sd.internal_ops = &cam_jpeg_subdev_internal_ops;
 	rc = cam_subdev_probe(&g_jpeg_dev.sd, pdev, CAM_JPEG_DEV_NAME,
@@ -141,7 +161,7 @@ static int cam_jpeg_dev_component_bind(struct device *dev,
 
 	mutex_init(&g_jpeg_dev.jpeg_mutex);
 
-	CAM_DBG(CAM_JPEG, "Component bound successfully");
+	CAM_INFO(CAM_JPEG, "Camera JPEG probe complete");
 
 	return rc;
 
@@ -156,49 +176,7 @@ err:
 	return rc;
 }
 
-static void cam_jpeg_dev_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
-{
-	int rc;
-	int i;
-
-	for (i = 0; i < CAM_CTX_MAX; i++) {
-		rc = cam_jpeg_context_deinit(&g_jpeg_dev.ctx_jpeg[i]);
-		if (rc)
-			CAM_ERR(CAM_JPEG, "JPEG context %d deinit failed %d",
-				i, rc);
-	}
-
-	rc = cam_subdev_remove(&g_jpeg_dev.sd);
-	if (rc)
-		CAM_ERR(CAM_JPEG, "Unregister failed %d", rc);
-}
-
-const static struct component_ops cam_jpeg_dev_component_ops = {
-	.bind = cam_jpeg_dev_component_bind,
-	.unbind = cam_jpeg_dev_component_unbind,
-};
-
-static int cam_jpeg_dev_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_jpeg_dev_component_ops);
-	return 0;
-}
-
-static int cam_jpeg_dev_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_JPEG, "Adding JPEG component");
-	rc = component_add(&pdev->dev, &cam_jpeg_dev_component_ops);
-	if (rc)
-		CAM_ERR(CAM_JPEG, "failed to add component rc: %d", rc);
-
-	return rc;
-
-}
-
-struct platform_driver jpeg_driver = {
+static struct platform_driver jpeg_driver = {
 	.probe = cam_jpeg_dev_probe,
 	.remove = cam_jpeg_dev_remove,
 	.driver = {

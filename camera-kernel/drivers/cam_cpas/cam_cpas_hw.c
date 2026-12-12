@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/device.h>
@@ -13,93 +13,11 @@
 #include "cam_cpas_hw.h"
 #include "cam_cpas_hw_intf.h"
 #include "cam_cpas_soc.h"
-#include "cam_req_mgr_dev.h"
-#include "cam_smmu_api.h"
+#include "cam_compat.h"
 
 static uint cam_min_camnoc_ib_bw;
 module_param(cam_min_camnoc_ib_bw, uint, 0644);
 
-static void cam_cpas_update_monitor_array(struct cam_hw_info *cpas_hw,
-	const char *identifier_string, int32_t identifier_value);
-static void cam_cpas_dump_monitor_array(
-	struct cam_cpas *cpas_core);
-
-static void cam_cpas_process_bw_overrides(
-	struct cam_cpas_bus_client *bus_client, uint64_t *ab, uint64_t *ib,
-	const struct cam_cpas_debug_settings *cpas_settings)
-{
-	uint64_t curr_ab = *ab;
-	uint64_t curr_ib = *ib;
-	size_t name_len = strlen(bus_client->common_data.name);
-
-	if (!cpas_settings) {
-		CAM_ERR(CAM_CPAS, "Invalid cpas debug settings");
-		return;
-	}
-
-	if (strnstr(bus_client->common_data.name, "cam_hf_0", name_len)) {
-		if (cpas_settings->mnoc_hf_0_ab_bw)
-			*ab = cpas_settings->mnoc_hf_0_ab_bw;
-		if (cpas_settings->mnoc_hf_0_ib_bw)
-			*ib = cpas_settings->mnoc_hf_0_ib_bw;
-	} else if (strnstr(bus_client->common_data.name, "cam_hf_1",
-		name_len)) {
-		if (cpas_settings->mnoc_hf_1_ab_bw)
-			*ab = cpas_settings->mnoc_hf_1_ab_bw;
-		if (cpas_settings->mnoc_hf_0_ib_bw)
-			*ib = cpas_settings->mnoc_hf_1_ib_bw;
-	} else if (strnstr(bus_client->common_data.name, "cam_sf_0",
-		name_len)) {
-		if (cpas_settings->mnoc_sf_0_ab_bw)
-			*ab = cpas_settings->mnoc_sf_0_ab_bw;
-		if (cpas_settings->mnoc_sf_0_ib_bw)
-			*ib = cpas_settings->mnoc_sf_0_ib_bw;
-	} else if (strnstr(bus_client->common_data.name, "cam_sf_1",
-		name_len)) {
-		if (cpas_settings->mnoc_sf_1_ab_bw)
-			*ab = cpas_settings->mnoc_sf_1_ab_bw;
-		if (cpas_settings->mnoc_sf_1_ib_bw)
-			*ib = cpas_settings->mnoc_sf_1_ib_bw;
-	} else if (strnstr(bus_client->common_data.name, "cam_sf_icp",
-		name_len)) {
-		if (cpas_settings->mnoc_sf_icp_ab_bw)
-			*ab = cpas_settings->mnoc_sf_icp_ab_bw;
-		if (cpas_settings->mnoc_sf_icp_ib_bw)
-			*ib = cpas_settings->mnoc_sf_icp_ib_bw;
-	} else {
-		CAM_ERR(CAM_CPAS, "unknown mnoc port: %s, bw override failed",
-			bus_client->common_data.name);
-		return;
-	}
-
-	CAM_INFO(CAM_CPAS,
-		"Overriding mnoc bw for: %s with ab: %llu, ib: %llu, curr_ab: %llu, curr_ib: %llu",
-		bus_client->common_data.name, *ab, *ib, curr_ab, curr_ib);
-}
-
-int cam_cpas_util_reg_read(struct cam_hw_info *cpas_hw,
-	enum cam_cpas_reg_base reg_base, struct cam_cpas_reg *reg_info)
-{
-	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
-	struct cam_hw_soc_info *soc_info = &cpas_hw->soc_info;
-	uint32_t value;
-	int reg_base_index;
-
-	if (!reg_info->enable)
-		return 0;
-
-	reg_base_index = cpas_core->regbase_index[reg_base];
-	if (reg_base_index == -1)
-		return -EINVAL;
-
-	value = cam_io_r_mb(
-		soc_info->reg_map[reg_base_index].mem_base + reg_info->offset);
-
-	CAM_INFO(CAM_CPAS, "Base[%d] Offset[0x%08x] Value[0x%08x]",
-		reg_base, reg_info->offset, value);
-
-	return 0;
-}
 
 int cam_cpas_util_reg_update(struct cam_hw_info *cpas_hw,
 	enum cam_cpas_reg_base reg_base, struct cam_cpas_reg *reg_info)
@@ -146,14 +64,6 @@ static int cam_cpas_util_vote_bus_client_level(
 		goto end;
 	}
 
-	if (level >= CAM_MAX_VOTE) {
-		CAM_ERR(CAM_CPAS,
-			"Invalid votelevel=%d,usecases=%d,Bus client=[%s]",
-			level, bus_client->common_data.num_usecases,
-			bus_client->common_data.name);
-		return -EINVAL;
-	}
-
 	if (level == bus_client->curr_vote_level)
 		goto end;
 
@@ -176,7 +86,6 @@ static int cam_cpas_util_vote_bus_client_bw(
 {
 	int rc = 0;
 	uint64_t min_camnoc_ib_bw = CAM_CPAS_AXI_MIN_CAMNOC_IB_BW;
-	const struct camera_debug_settings *cam_debug = NULL;
 
 	if (!bus_client->valid) {
 		CAM_ERR(CAM_CPAS, "bus client: %s not valid",
@@ -207,21 +116,6 @@ static int cam_cpas_util_vote_bus_client_bw(
 		if ((ib > 0) && (ib < CAM_CPAS_AXI_MIN_MNOC_IB_BW))
 			ib = CAM_CPAS_AXI_MIN_MNOC_IB_BW;
 	}
-
-	cam_debug = cam_debug_get_settings();
-
-	if (cam_debug && (cam_debug->cpas_settings.mnoc_hf_0_ab_bw ||
-		cam_debug->cpas_settings.mnoc_hf_0_ib_bw ||
-		cam_debug->cpas_settings.mnoc_hf_1_ab_bw ||
-		cam_debug->cpas_settings.mnoc_hf_1_ib_bw ||
-		cam_debug->cpas_settings.mnoc_sf_0_ab_bw ||
-		cam_debug->cpas_settings.mnoc_sf_0_ib_bw ||
-		cam_debug->cpas_settings.mnoc_sf_1_ab_bw ||
-		cam_debug->cpas_settings.mnoc_sf_1_ib_bw ||
-		cam_debug->cpas_settings.mnoc_sf_icp_ab_bw ||
-		cam_debug->cpas_settings.mnoc_sf_icp_ib_bw))
-		cam_cpas_process_bw_overrides(bus_client, &ab, &ib,
-			&cam_debug->cpas_settings);
 
 	rc = cam_soc_bus_client_update_bw(bus_client->soc_bus_client, ab, ib);
 	if (rc) {
@@ -491,8 +385,6 @@ static int cam_cpas_util_set_camnoc_axi_clk_rate(
 	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
 	struct cam_cpas_tree_node *tree_node = NULL;
 	int rc = 0, i = 0;
-	const struct camera_debug_settings *cam_debug = NULL;
-
 
 	CAM_DBG(CAM_CPAS, "control_camnoc_axi_clk=%d",
 		soc_private->control_camnoc_axi_clk);
@@ -520,30 +412,10 @@ static int cam_cpas_util_set_camnoc_axi_clk_rate(
 		do_div(intermediate_result, 100);
 		required_camnoc_bw += intermediate_result;
 
-		if (cpas_core->streamon_clients && (required_camnoc_bw == 0)) {
-			CAM_DBG(CAM_CPAS,
-				"Set min vote if streamon_clients is non-zero : streamon_clients=%d",
-				cpas_core->streamon_clients);
-			required_camnoc_bw = CAM_CPAS_DEFAULT_AXI_BW;
-		}
-
 		if ((required_camnoc_bw > 0) &&
 			(required_camnoc_bw <
 			soc_private->camnoc_axi_min_ib_bw))
 			required_camnoc_bw = soc_private->camnoc_axi_min_ib_bw;
-
-		cam_debug = cam_debug_get_settings();
-		if (cam_debug && cam_debug->cpas_settings.camnoc_bw) {
-			if (cam_debug->cpas_settings.camnoc_bw <
-				soc_private->camnoc_bus_width)
-				required_camnoc_bw =
-					soc_private->camnoc_bus_width;
-			else
-				required_camnoc_bw =
-					cam_debug->cpas_settings.camnoc_bw;
-			CAM_INFO(CAM_CPAS, "Overriding camnoc bw: %llu",
-				required_camnoc_bw);
-		}
 
 		intermediate_result = required_camnoc_bw;
 		do_div(intermediate_result, soc_private->camnoc_bus_width);
@@ -779,12 +651,8 @@ static int cam_cpas_camnoc_set_vote_axi_clk_rate(
 
 		if (camnoc_axi_port->camnoc_bw)
 			camnoc_bw = camnoc_axi_port->camnoc_bw;
-		else if (camnoc_axi_port->additional_bw)
-			camnoc_bw = camnoc_axi_port->additional_bw;
-		else if (cpas_core->streamon_clients)
-			camnoc_bw = CAM_CPAS_DEFAULT_AXI_BW;
 		else
-			camnoc_bw = 0;
+			camnoc_bw = camnoc_axi_port->additional_bw;
 
 		rc = cam_cpas_util_vote_bus_client_bw(
 			&camnoc_axi_port->bus_client,
@@ -844,20 +712,6 @@ static int cam_cpas_util_apply_client_axi_vote(
 			}
 			mnoc_axi_port_updated[i] = true;
 		}
-
-		for (i = 0; i < cpas_core->num_camnoc_axi_ports; i++) {
-			if (axi_vote->axi_path[0].camnoc_bw) {
-				/* start case */
-				cpas_core->camnoc_axi_port[i].additional_bw +=
-					CAM_CPAS_DEFAULT_AXI_BW;
-			} else {
-				/* stop case */
-				cpas_core->camnoc_axi_port[i].additional_bw -=
-					CAM_CPAS_DEFAULT_AXI_BW;
-			}
-			camnoc_axi_port_updated[i] = true;
-		}
-
 		goto vote_start_clients;
 	}
 
@@ -977,20 +831,15 @@ vote_start_clients:
 		else
 			continue;
 
-		CAM_DBG(CAM_PERF,
-			"Port[%s] : ab=%lld ib=%lld additional=%lld, streamon_clients=%d",
-			mnoc_axi_port->axi_port_name, mnoc_axi_port->ab_bw,
-			mnoc_axi_port->ib_bw, mnoc_axi_port->additional_bw,
-			cpas_core->streamon_clients);
+		CAM_DBG(CAM_PERF, "Port[%s] : ab=%lld ib=%lld additional=%lld",
+			mnoc_axi_port->bus_client.common_data.name,
+			mnoc_axi_port->ab_bw,
+			mnoc_axi_port->ib_bw, mnoc_axi_port->additional_bw);
 
 		if (mnoc_axi_port->ab_bw)
 			mnoc_ab_bw = mnoc_axi_port->ab_bw;
-		else if (mnoc_axi_port->additional_bw)
-			mnoc_ab_bw = mnoc_axi_port->additional_bw;
-		else if (cpas_core->streamon_clients)
-			mnoc_ab_bw = CAM_CPAS_DEFAULT_AXI_BW;
 		else
-			mnoc_ab_bw = 0;
+			mnoc_ab_bw = mnoc_axi_port->additional_bw;
 
 		if (cpas_core->axi_port[i].ib_bw_voting_needed)
 			mnoc_ib_bw = mnoc_axi_port->ib_bw;
@@ -1026,6 +875,7 @@ static int cam_cpas_util_apply_default_axi_vote(
 	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
 	struct cam_cpas_axi_port *axi_port = NULL;
 	uint64_t mnoc_ab_bw = 0, mnoc_ib_bw = 0;
+	uint64_t applied_ab_bw = 0, applied_ib_bw = 0;
 	int rc = 0, i = 0;
 
 	mutex_lock(&cpas_core->tree_lock);
@@ -1045,14 +895,16 @@ static int cam_cpas_util_apply_default_axi_vote(
 			axi_port->axi_port_name, mnoc_ab_bw, mnoc_ib_bw);
 
 		rc = cam_cpas_util_vote_bus_client_bw(&axi_port->bus_client,
-			mnoc_ab_bw, mnoc_ib_bw, false, &axi_port->applied_ab_bw,
-			&axi_port->applied_ib_bw);
+			mnoc_ab_bw, mnoc_ib_bw, false, &applied_ab_bw,
+			&applied_ib_bw);
 		if (rc) {
 			CAM_ERR(CAM_CPAS,
 				"Failed in mnoc vote ab[%llu] ib[%llu] rc=%d",
 				mnoc_ab_bw, mnoc_ib_bw, rc);
 			goto unlock_tree;
 		}
+		cpas_core->axi_port[i].applied_ab_bw = applied_ab_bw;
+		cpas_core->axi_port[i].applied_ib_bw = applied_ib_bw;
 	}
 
 unlock_tree:
@@ -1116,11 +968,8 @@ static int cam_cpas_hw_update_axi_vote(struct cam_hw_info *cpas_hw,
 	rc = cam_cpas_util_apply_client_axi_vote(cpas_hw,
 		cpas_core->cpas_client[client_indx], axi_vote);
 
-	/* Log an entry whenever there is an AXI update - after updating */
-	cam_cpas_update_monitor_array(cpas_hw, "CPAS AXI post-update",
-		client_indx);
 unlock_client:
-	kzfree(axi_vote);
+	cam_free_clear((void *)axi_vote);
 	axi_vote = NULL;
 	mutex_unlock(&cpas_core->client_mutex[client_indx]);
 	mutex_unlock(&cpas_hw->hw_mutex);
@@ -1222,15 +1071,12 @@ static int cam_cpas_util_apply_client_ahb_vote(struct cam_hw_info *cpas_hw,
 		}
 	}
 
-	if (cpas_core->streamon_clients) {
-		rc = cam_soc_util_set_clk_rate_level(&cpas_hw->soc_info,
-			highest_level, true);
-		if (rc) {
-			CAM_ERR(CAM_CPAS,
-				"Failed in scaling clock rate level %d for AHB",
-				highest_level);
-			goto unlock_bus_client;
-		}
+	rc = cam_soc_util_set_clk_rate_level(&cpas_hw->soc_info, highest_level);
+	if (rc) {
+		CAM_ERR(CAM_CPAS,
+			"Failed in scaling clock rate level %d for AHB",
+			highest_level);
+		goto unlock_bus_client;
 	}
 
 	if (applied_level)
@@ -1344,7 +1190,7 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 	struct cam_ahb_vote remove_ahb;
 	struct cam_axi_vote axi_vote = {0};
 	enum cam_vote_level applied_level = CAM_SVS_VOTE;
-	int rc, i = 0;
+	int rc, rc_eh, i = 0;
 	struct cam_cpas_private_soc *soc_private = NULL;
 	bool invalid_start = true;
 
@@ -1457,7 +1303,7 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 	if (cpas_core->streamon_clients == 0) {
 		rc = cam_cpas_util_apply_default_axi_vote(cpas_hw, true);
 		if (rc)
-			goto remove_ahb_vote;
+			goto remove_axi_vote;
 
 		atomic_set(&cpas_core->irq_count, 1);
 		rc = cam_cpas_soc_enable_resources(&cpas_hw->soc_info,
@@ -1482,8 +1328,6 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 		}
 		CAM_DBG(CAM_CPAS, "irq_count=%d\n",
 			atomic_read(&cpas_core->irq_count));
-
-		cam_smmu_reset_cb_page_fault_cnt();
 		cpas_hw->hw_state = CAM_HW_STATE_POWER_UP;
 	}
 
@@ -1500,25 +1344,26 @@ static int cam_cpas_hw_start(void *hw_priv, void *start_args,
 
 remove_axi_vote:
 	memset(&axi_vote, 0x0, sizeof(struct cam_axi_vote));
-	rc = cam_cpas_util_create_vote_all_paths(cpas_client, &axi_vote);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "Unable to create per path votes rc: %d", rc);
+	rc_eh = cam_cpas_util_create_vote_all_paths(cpas_client, &axi_vote);
+	if (rc_eh)
+		CAM_ERR(CAM_CPAS,
+			"Unable to create per path votes rc_eh: %d", rc_eh);
 
 	cam_cpas_dump_axi_vote_info(cpas_client, "CPAS Start fail Vote",
 		&axi_vote);
 
-	rc = cam_cpas_util_apply_client_axi_vote(cpas_hw,
+	rc_eh = cam_cpas_util_apply_client_axi_vote(cpas_hw,
 		cpas_client, &axi_vote);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "Unable remove votes rc: %d", rc);
+	if (rc_eh)
+		CAM_ERR(CAM_CPAS, "Unable remove votes rc_eh: %d", rc_eh);
 
 remove_ahb_vote:
 	remove_ahb.type = CAM_VOTE_ABSOLUTE;
 	remove_ahb.vote.level = CAM_SUSPEND_VOTE;
-	rc = cam_cpas_util_apply_client_ahb_vote(cpas_hw, cpas_client,
+	rc_eh = cam_cpas_util_apply_client_ahb_vote(cpas_hw, cpas_client,
 		&remove_ahb, NULL);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "Removing AHB vote failed, rc=%d", rc);
+	if (rc_eh)
+		CAM_ERR(CAM_CPAS, "Removing AHB vote failed, rc_eh=%d", rc_eh);
 
 error:
 	mutex_unlock(&cpas_core->client_mutex[client_indx]);
@@ -1544,7 +1389,7 @@ static int cam_cpas_hw_stop(void *hw_priv, void *stop_args,
 	struct cam_cpas_private_soc *soc_private = NULL;
 	int rc = 0;
 	long result;
-	int retry_camnoc_idle = 0;
+	bool retry_camnoc_idle = false;
 
 	if (!hw_priv || !stop_args) {
 		CAM_ERR(CAM_CPAS, "Invalid arguments %pK %pK",
@@ -1605,7 +1450,7 @@ static int cam_cpas_hw_stop(void *hw_priv, void *stop_args,
 				CAM_ERR(CAM_CPAS,
 					"failed in qchannel_handshake rc=%d",
 					rc);
-				retry_camnoc_idle = 1;
+				retry_camnoc_idle = true;
 				/* Do not return error, passthrough */
 			}
 		}
@@ -1625,7 +1470,7 @@ static int cam_cpas_hw_stop(void *hw_priv, void *stop_args,
 				atomic_read(&cpas_core->irq_count));
 		}
 
-		/* try again incase camnoc is still not idle */
+		/* try again in case camnoc is still not idle */
 		if (cpas_core->internal_ops.qchannel_handshake &&
 			retry_camnoc_idle) {
 			rc = cpas_core->internal_ops.qchannel_handshake(
@@ -1644,7 +1489,7 @@ static int cam_cpas_hw_stop(void *hw_priv, void *stop_args,
 			CAM_ERR(CAM_CPAS, "disable_resorce failed, rc=%d", rc);
 			goto done;
 		}
-		CAM_DBG(CAM_CPAS, "Disabled all the resources: irq_count=%d",
+		CAM_DBG(CAM_CPAS, "Disabled all the resources: irq_count=%d\n",
 			atomic_read(&cpas_core->irq_count));
 		cpas_hw->hw_state = CAM_HW_STATE_POWER_DOWN;
 	}
@@ -1843,15 +1688,13 @@ static int cam_cpas_hw_get_hw_info(void *hw_priv,
 	cpas_hw = (struct cam_hw_info *)hw_priv;
 	cpas_core = (struct cam_cpas *) cpas_hw->core_info;
 	hw_caps = (struct cam_cpas_hw_caps *)get_hw_cap_args;
+
 	*hw_caps = cpas_core->hw_caps;
 
-	/*Extract Fuse Info*/
+	/* Extract fuse information for CAM_QUERY_CAP_V2 */
 	soc_private = (struct cam_cpas_private_soc *)
 		cpas_hw->soc_info.soc_private;
-
 	hw_caps->fuse_info = soc_private->fuse_info;
-	CAM_INFO(CAM_CPAS, "fuse info->num_fuses %d",
-		hw_caps->fuse_info.num_fuses);
 
 	return 0;
 }
@@ -1861,52 +1704,8 @@ static int cam_cpas_log_vote(struct cam_hw_info *cpas_hw)
 	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
 	struct cam_cpas_private_soc *soc_private =
 		(struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
+	int rc = 0;
 	uint32_t i;
-	struct cam_cpas_tree_node *curr_node;
-	struct cam_hw_soc_info *soc_info = &cpas_hw->soc_info;
-
-	/*
-	 * First print rpmh registers as early as possible to catch nearest
-	 * state of rpmh after an issue (overflow) occurs.
-	 */
-	if ((cpas_core->streamon_clients > 0) &&
-		(cpas_core->regbase_index[CAM_CPAS_REG_RPMH] != -1)) {
-		int reg_base_index =
-			cpas_core->regbase_index[CAM_CPAS_REG_RPMH];
-		void __iomem *rpmh_base =
-			soc_info->reg_map[reg_base_index].mem_base;
-		uint32_t offset_fe, offset_be;
-		uint32_t fe_val, be_val;
-		uint32_t *rpmh_info = &soc_private->rpmh_info[0];
-		uint32_t ddr_bcm_index =
-			soc_private->rpmh_info[CAM_RPMH_BCM_DDR_INDEX];
-		uint32_t mnoc_bcm_index =
-			soc_private->rpmh_info[CAM_RPMH_BCM_MNOC_INDEX];
-
-		/*
-		 * print 12 registers from 0x4, 0x800 offsets -
-		 * this will give ddr, mmnoc and other BCM info.
-		 * i=0 for DDR, i=4 for mnoc, but double check for each chipset.
-		 */
-		for (i = 0; i < rpmh_info[CAM_RPMH_NUMBER_OF_BCMS]; i++) {
-			if ((!cpas_core->full_state_dump) &&
-				(i != ddr_bcm_index) &&
-				(i != mnoc_bcm_index))
-				continue;
-
-			offset_fe = rpmh_info[CAM_RPMH_BCM_FE_OFFSET] +
-				(i * 0x4);
-			offset_be = rpmh_info[CAM_RPMH_BCM_BE_OFFSET] +
-				(i * 0x4);
-
-			fe_val = cam_io_r_mb(rpmh_base + offset_fe);
-			be_val = cam_io_r_mb(rpmh_base + offset_be);
-
-			CAM_INFO(CAM_CPAS,
-				"i=%d, FE[offset=0x%x, value=0x%x] BE[offset=0x%x, value=0x%x]",
-				i, offset_fe, fe_val, offset_be, be_val);
-		}
-	}
 
 	for (i = 0; i < cpas_core->num_axi_ports; i++) {
 		CAM_INFO(CAM_CPAS,
@@ -1938,245 +1737,6 @@ static int cam_cpas_log_vote(struct cam_hw_info *cpas_hw)
 	CAM_INFO(CAM_CPAS, "ahb client curr vote level[%d]",
 		cpas_core->ahb_bus_client.curr_vote_level);
 
-	if (!cpas_core->full_state_dump) {
-		CAM_DBG(CAM_CPAS, "CPAS full state dump not enabled");
-		return 0;
-	}
-
-	/* This will traverse through all nodes in the tree and print stats*/
-	for (i = 0; i < CAM_CPAS_MAX_TREE_NODES; i++) {
-		if (!soc_private->tree_node[i])
-			continue;
-		curr_node = soc_private->tree_node[i];
-
-		CAM_INFO(CAM_CPAS,
-			"[%s] Cell[%d] level[%d] PortIdx[%d][%d] camnoc_bw[%d %d %lld %lld] mnoc_bw[%lld %lld]",
-			curr_node->node_name, curr_node->cell_idx,
-			curr_node->level_idx, curr_node->axi_port_idx,
-			curr_node->camnoc_axi_port_idx,
-			curr_node->camnoc_max_needed,
-			curr_node->bus_width_factor,
-			curr_node->camnoc_bw,
-			curr_node->camnoc_bw * curr_node->bus_width_factor,
-			curr_node->mnoc_ab_bw, curr_node->mnoc_ib_bw);
-	}
-
-	cam_cpas_dump_monitor_array(cpas_core);
-
-	if (cpas_core->internal_ops.print_poweron_settings)
-		cpas_core->internal_ops.print_poweron_settings(cpas_hw);
-	else
-		CAM_DBG(CAM_CPAS, "No ops for print_poweron_settings");
-
-	return 0;
-}
-
-static void cam_cpas_update_monitor_array(struct cam_hw_info *cpas_hw,
-	const char *identifier_string, int32_t identifier_value)
-{
-	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
-	struct cam_hw_soc_info *soc_info = &cpas_hw->soc_info;
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
-	struct cam_cpas_monitor *entry;
-	int iterator;
-	int i;
-	int reg_camnoc = cpas_core->regbase_index[CAM_CPAS_REG_CAMNOC];
-
-	CAM_CPAS_INC_MONITOR_HEAD(&cpas_core->monitor_head, &iterator);
-
-	entry = &cpas_core->monitor_entries[iterator];
-
-	ktime_get_real_ts64(&entry->timestamp);
-	strlcpy(entry->identifier_string, identifier_string,
-		sizeof(entry->identifier_string));
-
-	entry->identifier_value = identifier_value;
-
-	for (i = 0; i < cpas_core->num_axi_ports; i++) {
-		entry->axi_info[i].axi_port_name =
-			cpas_core->axi_port[i].axi_port_name;
-		entry->axi_info[i].ab_bw = cpas_core->axi_port[i].ab_bw;
-		entry->axi_info[i].ib_bw = cpas_core->axi_port[i].ib_bw;
-		entry->axi_info[i].camnoc_bw = cpas_core->axi_port[i].camnoc_bw;
-		entry->axi_info[i].applied_ab_bw =
-			cpas_core->axi_port[i].applied_ab_bw;
-		entry->axi_info[i].applied_ib_bw =
-			cpas_core->axi_port[i].applied_ib_bw;
-	}
-
-	entry->applied_camnoc_clk = cpas_core->applied_camnoc_axi_rate;
-	entry->applied_ahb_level = cpas_core->ahb_bus_client.curr_vote_level;
-
-	if ((cpas_core->streamon_clients > 0) &&
-		(cpas_core->regbase_index[CAM_CPAS_REG_RPMH] != -1) &&
-		soc_private->rpmh_info[CAM_RPMH_NUMBER_OF_BCMS]) {
-		int reg_base_index =
-			cpas_core->regbase_index[CAM_CPAS_REG_RPMH];
-		void __iomem *rpmh_base =
-			soc_info->reg_map[reg_base_index].mem_base;
-		uint32_t fe_ddr_offset =
-			soc_private->rpmh_info[CAM_RPMH_BCM_FE_OFFSET] +
-			(0x4 * soc_private->rpmh_info[CAM_RPMH_BCM_DDR_INDEX]);
-		uint32_t fe_mnoc_offset =
-			soc_private->rpmh_info[CAM_RPMH_BCM_FE_OFFSET] +
-			(0x4 * soc_private->rpmh_info[CAM_RPMH_BCM_MNOC_INDEX]);
-		uint32_t be_ddr_offset =
-			soc_private->rpmh_info[CAM_RPMH_BCM_BE_OFFSET] +
-			(0x4 * soc_private->rpmh_info[CAM_RPMH_BCM_DDR_INDEX]);
-		uint32_t be_mnoc_offset =
-			soc_private->rpmh_info[CAM_RPMH_BCM_BE_OFFSET] +
-			(0x4 * soc_private->rpmh_info[CAM_RPMH_BCM_MNOC_INDEX]);
-
-		/*
-		 * 0x4, 0x800 - DDR
-		 * 0x800, 0x810 - mmnoc
-		 */
-		entry->fe_ddr = cam_io_r_mb(rpmh_base + fe_ddr_offset);
-		entry->fe_mnoc = cam_io_r_mb(rpmh_base + fe_mnoc_offset);
-		entry->be_ddr = cam_io_r_mb(rpmh_base + be_ddr_offset);
-		entry->be_mnoc = cam_io_r_mb(rpmh_base + be_mnoc_offset);
-	}
-
-	entry->camnoc_fill_level[0] = cam_io_r_mb(
-		soc_info->reg_map[reg_camnoc].mem_base + 0xA20);
-	entry->camnoc_fill_level[1] = cam_io_r_mb(
-		soc_info->reg_map[reg_camnoc].mem_base + 0x1420);
-	entry->camnoc_fill_level[2] = cam_io_r_mb(
-		soc_info->reg_map[reg_camnoc].mem_base + 0x1A20);
-
-	if (cpas_hw->soc_info.hw_version == CAM_CPAS_TITAN_580_V100) {
-		entry->camnoc_fill_level[3] = cam_io_r_mb(
-			soc_info->reg_map[reg_camnoc].mem_base + 0x7620);
-		entry->camnoc_fill_level[4] = cam_io_r_mb(
-			soc_info->reg_map[reg_camnoc].mem_base + 0x7420);
-	}
-}
-
-static void cam_cpas_dump_monitor_array(
-	struct cam_cpas *cpas_core)
-{
-	int i = 0, j = 0;
-	int64_t state_head = 0;
-	uint32_t index, num_entries, oldest_entry;
-	uint64_t ms, tmp, hrs, min, sec;
-	struct cam_cpas_monitor *entry;
-	struct timespec64 curr_timestamp;
-
-	if (!cpas_core->full_state_dump)
-		return;
-
-	state_head = atomic64_read(&cpas_core->monitor_head);
-
-	if (state_head == -1) {
-		CAM_WARN(CAM_CPAS, "No valid entries in cpas monitor array");
-		return;
-	} else if (state_head < CAM_CPAS_MONITOR_MAX_ENTRIES) {
-		num_entries = state_head;
-		oldest_entry = 0;
-	} else {
-		num_entries = CAM_CPAS_MONITOR_MAX_ENTRIES;
-		div_u64_rem(state_head + 1,
-			CAM_CPAS_MONITOR_MAX_ENTRIES, &oldest_entry);
-	}
-
-
-	ktime_get_real_ts64(&curr_timestamp);
-	tmp = curr_timestamp.tv_sec;
-	ms = (curr_timestamp.tv_nsec) / 1000000;
-	sec = do_div(tmp, 60);
-	min = do_div(tmp, 60);
-	hrs = do_div(tmp, 24);
-
-	CAM_INFO(CAM_CPAS,
-		"**** %llu:%llu:%llu.%llu : ======== Dumping monitor information ===========",
-		hrs, min, sec, ms);
-
-	index = oldest_entry;
-
-	for (i = 0; i < num_entries; i++) {
-		entry = &cpas_core->monitor_entries[index];
-		tmp = entry->timestamp.tv_sec;
-		ms = (entry->timestamp.tv_nsec) / 1000000;
-		sec = do_div(tmp, 60);
-		min = do_div(tmp, 60);
-		hrs = do_div(tmp, 24);
-
-		CAM_INFO(CAM_CPAS,
-			"**** %llu:%llu:%llu.%llu : Index[%d] Identifier[%s][%d] camnoc=%lld, ahb=%d",
-			hrs, min, sec, ms,
-			index,
-			entry->identifier_string, entry->identifier_value,
-			entry->applied_camnoc_clk, entry->applied_ahb_level);
-
-		for (j = 0; j < cpas_core->num_axi_ports; j++) {
-			CAM_INFO(CAM_CPAS,
-				"MNOC BW [%s] : ab=%lld, ib=%lld, camnoc=%lld",
-				entry->axi_info[j].axi_port_name,
-				entry->axi_info[j].applied_ab_bw,
-				entry->axi_info[j].applied_ib_bw,
-				entry->axi_info[j].camnoc_bw);
-		}
-
-		if (cpas_core->regbase_index[CAM_CPAS_REG_RPMH] != -1) {
-			CAM_INFO(CAM_CPAS,
-				"fe_ddr=0x%x, fe_mnoc=0x%x, be_ddr=0x%x, be_mnoc=0x%x",
-				entry->fe_ddr, entry->fe_mnoc,
-				entry->be_ddr, entry->be_mnoc);
-		}
-
-		CAM_INFO(CAM_CPAS,
-			"CAMNOC REG[Queued Pending] linear[%d %d] rdi0_wr[%d %d] ubwc_stats0[%d %d] ubwc_stats1[%d %d] rdi1_wr[%d %d]",
-			(entry->camnoc_fill_level[0] & 0x7FF),
-			(entry->camnoc_fill_level[0] & 0x7F0000) >> 16,
-			(entry->camnoc_fill_level[1] & 0x7FF),
-			(entry->camnoc_fill_level[1] & 0x7F0000) >> 16,
-			(entry->camnoc_fill_level[2] & 0x7FF),
-			(entry->camnoc_fill_level[2] & 0x7F0000) >> 16,
-			(entry->camnoc_fill_level[3] & 0x7FF),
-			(entry->camnoc_fill_level[3] & 0x7F0000) >> 16,
-			(entry->camnoc_fill_level[4] & 0x7FF),
-			(entry->camnoc_fill_level[4] & 0x7F0000) >> 16);
-
-		index = (index + 1) % CAM_CPAS_MONITOR_MAX_ENTRIES;
-	}
-}
-
-static int cam_cpas_log_event(struct cam_hw_info *cpas_hw,
-	const char *identifier_string, int32_t identifier_value)
-{
-	cam_cpas_update_monitor_array(cpas_hw, identifier_string,
-		identifier_value);
-
-	return 0;
-}
-
-static int cam_cpas_select_qos(struct cam_hw_info *cpas_hw,
-	uint32_t selection_mask)
-{
-	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
-	int rc = 0;
-
-	mutex_lock(&cpas_hw->hw_mutex);
-
-	if (cpas_hw->hw_state == CAM_HW_STATE_POWER_UP) {
-		CAM_ERR(CAM_CPAS,
-			"Hw already in power up state, can't change QoS settings");
-		rc = -EINVAL;
-		goto done;
-	}
-
-	if (cpas_core->internal_ops.setup_qos_settings) {
-		rc = cpas_core->internal_ops.setup_qos_settings(cpas_hw,
-			selection_mask);
-		if (rc)
-			CAM_ERR(CAM_CPAS, "Failed in changing QoS %d", rc);
-	} else {
-		CAM_WARN(CAM_CPAS, "No ops for qos_settings");
-	}
-
-done:
-	mutex_unlock(&cpas_hw->hw_mutex);
 	return rc;
 }
 
@@ -2286,36 +1846,6 @@ static int cam_cpas_hw_process_cmd(void *hw_priv,
 		rc = cam_cpas_log_vote(hw_priv);
 		break;
 	}
-
-	case CAM_CPAS_HW_CMD_LOG_EVENT: {
-		struct cam_cpas_hw_cmd_notify_event *event;
-
-		if (sizeof(struct cam_cpas_hw_cmd_notify_event) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-
-		event = (struct cam_cpas_hw_cmd_notify_event *)cmd_args;
-
-		rc = cam_cpas_log_event(hw_priv, event->identifier_string,
-			event->identifier_value);
-		break;
-	}
-
-	case CAM_CPAS_HW_CMD_SELECT_QOS: {
-		uint32_t *selection_mask;
-
-		if (sizeof(uint32_t) != arg_size) {
-			CAM_ERR(CAM_CPAS, "cmd_type %d, size mismatch %d",
-				cmd_type, arg_size);
-			break;
-		}
-
-		selection_mask = (uint32_t *)cmd_args;
-		rc = cam_cpas_select_qos(hw_priv, *selection_mask);
-		break;
-	}
 	default:
 		CAM_ERR(CAM_CPAS, "CPAS HW command not valid =%d", cmd_type);
 		break;
@@ -2396,18 +1926,8 @@ static int cam_cpas_util_create_debugfs(struct cam_cpas *cpas_core)
 	/* Store parent inode for cleanup in caller */
 	cpas_core->dentry = dbgfileptr;
 
-	dbgfileptr = debugfs_create_bool("ahb_bus_scaling_disable", 0644,
+	debugfs_create_bool("ahb_bus_scaling_disable", 0644,
 		cpas_core->dentry, &cpas_core->ahb_bus_scaling_disable);
-
-	dbgfileptr = debugfs_create_bool("full_state_dump", 0644,
-		cpas_core->dentry, &cpas_core->full_state_dump);
-
-	if (IS_ERR(dbgfileptr)) {
-		if (PTR_ERR(dbgfileptr) == -ENODEV)
-			CAM_WARN(CAM_CPAS, "DebugFS not enabled in kernel!");
-		else
-			rc = PTR_ERR(dbgfileptr);
-	}
 end:
 	return rc;
 }
@@ -2452,10 +1972,6 @@ int cam_cpas_hw_probe(struct platform_device *pdev,
 	cpas_hw->soc_info.dev_name = pdev->name;
 	cpas_hw->open_count = 0;
 	cpas_core->ahb_bus_scaling_disable = false;
-	cpas_core->full_state_dump = false;
-
-	atomic64_set(&cpas_core->monitor_head, -1);
-
 	mutex_init(&cpas_hw->hw_mutex);
 	spin_lock_init(&cpas_hw->hw_lock);
 	init_completion(&cpas_hw->hw_complete);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/uaccess.h>
@@ -9,20 +10,23 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/mutex.h>
-#include <linux/spinlock.h>
+#include <linux/spinlock_types.h>
 #include <linux/timer.h>
 #include <linux/debugfs.h>
 #include <media/cam_defs.h>
 #include <media/cam_jpeg.h>
-#include <media/cam_sync.h>
 
 #include "cam_packet_util.h"
 #include "cam_hw.h"
 #include "cam_hw_mgr_intf.h"
 #include "cam_jpeg_hw_mgr_intf.h"
 #include "cam_jpeg_hw_mgr.h"
+#include "cam_mem_mgr_api.h"
 #include "cam_smmu_api.h"
 #include "cam_mem_mgr.h"
+
+static bool dump_io_cfg = true;
+module_param(dump_io_cfg, bool, 0644);
 #include "cam_req_mgr_workq.h"
 #include "cam_mem_mgr.h"
 #include "cam_cdm_intf_api.h"
@@ -39,122 +43,6 @@ static struct cam_jpeg_hw_mgr g_jpeg_hw_mgr;
 static int32_t cam_jpeg_hw_mgr_cb(uint32_t irq_status,
 	int32_t result_size, void *data);
 static int cam_jpeg_mgr_process_cmd(void *priv, void *data);
-static int cam_jpeg_insert_cdm_change_base(
-	struct cam_hw_config_args *config_args,
-	struct cam_jpeg_hw_ctx_data *ctx_data,
-	struct cam_jpeg_hw_mgr *hw_mgr);
-
-static int cam_jpeg_process_next_hw_update(void *priv, void *data,
-	struct cam_hw_done_event_data *buf_data)
-{
-	int rc;
-	int i = 0;
-	struct cam_jpeg_hw_mgr *hw_mgr = priv;
-	struct cam_hw_update_entry *cmd;
-	struct cam_cdm_bl_request *cdm_cmd;
-	struct cam_hw_config_args *config_args = NULL;
-	struct cam_jpeg_hw_ctx_data *ctx_data = NULL;
-	uint32_t dev_type;
-	struct cam_jpeg_hw_cfg_req *p_cfg_req = NULL;
-	uint32_t cdm_cfg_to_insert = 0;
-
-	if (!data || !priv) {
-		CAM_ERR(CAM_JPEG, "Invalid data");
-		return -EINVAL;
-	}
-
-	ctx_data = (struct cam_jpeg_hw_ctx_data *)data;
-	dev_type = ctx_data->jpeg_dev_acquire_info.dev_type;
-	p_cfg_req = hw_mgr->dev_hw_cfg_args[dev_type][0];
-	config_args = (struct cam_hw_config_args *)&p_cfg_req->hw_cfg_args;
-
-	if (!hw_mgr->devices[dev_type][0]->hw_ops.reset) {
-		CAM_ERR(CAM_JPEG, "op reset null ");
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_INVLD_CMD;
-		rc = -EFAULT;
-		goto end_error;
-	}
-	rc = hw_mgr->devices[dev_type][0]->hw_ops.reset(
-		hw_mgr->devices[dev_type][0]->hw_priv,
-		NULL, 0);
-	if (rc) {
-		CAM_ERR(CAM_JPEG, "jpeg hw reset failed %d", rc);
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_HW_RESET_FAILED;
-		goto end_error;
-	}
-
-	cdm_cmd = ctx_data->cdm_cmd;
-	cdm_cmd->type = CAM_CDM_BL_CMD_TYPE_MEM_HANDLE;
-	cdm_cmd->flag = false;
-	cdm_cmd->userdata = NULL;
-	cdm_cmd->cookie = 0;
-	cdm_cmd->cmd_arrary_count = 0;
-
-	/* insert cdm chage base cmd */
-	rc = cam_jpeg_insert_cdm_change_base(config_args,
-		ctx_data, hw_mgr);
-	if (rc) {
-		CAM_ERR(CAM_JPEG, "insert change base failed %d", rc);
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_CDM_CHANGE_BASE_ERR;
-		goto end_error;
-	}
-
-	/* insert next cdm payload at index */
-	/* for enc or dma 1st pass at index 1 */
-	/* for dma 2nd pass at index 2, for 3rd at 4 */
-	if (p_cfg_req->num_hw_entry_processed == 0)
-		cdm_cfg_to_insert = CAM_JPEG_CFG;
-	else
-		cdm_cfg_to_insert = p_cfg_req->num_hw_entry_processed + 2;
-
-	CAM_DBG(CAM_JPEG, "processed %d total %d using cfg entry %d for %pK",
-		p_cfg_req->num_hw_entry_processed,
-		config_args->num_hw_update_entries,
-		cdm_cfg_to_insert,
-		p_cfg_req);
-
-	cmd = (config_args->hw_update_entries + cdm_cfg_to_insert);
-	cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].bl_addr.mem_handle =
-		cmd->handle;
-	cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].offset =
-		cmd->offset;
-	cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].len =
-		cmd->len;
-	CAM_DBG(CAM_JPEG, "i %d entry h %d o %d l %d",
-		i, cmd->handle, cmd->offset, cmd->len);
-	cdm_cmd->cmd_arrary_count++;
-
-	rc = cam_cdm_submit_bls(
-		hw_mgr->cdm_info[dev_type][0].cdm_handle,
-		cdm_cmd);
-	if (rc) {
-		CAM_ERR(CAM_JPEG, "Failed to apply the configs %d", rc);
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_CDM_CONFIG_ERR;
-		goto end_error;
-	}
-
-	if (!hw_mgr->devices[dev_type][0]->hw_ops.start) {
-		CAM_ERR(CAM_JPEG, "op start null ");
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_INVLD_CMD;
-		rc = -EINVAL;
-		goto end_error;
-	}
-
-	CAM_TRACE(CAM_JPEG, "Start JPEG ENC Req %llu", config_args->request_id);
-
-	rc = hw_mgr->devices[dev_type][0]->hw_ops.start(
-		hw_mgr->devices[dev_type][0]->hw_priv, NULL, 0);
-	if (rc) {
-		CAM_ERR(CAM_JPEG, "Failed to apply the configs %d",
-			rc);
-		buf_data->evt_param = CAM_SYNC_JPEG_EVENT_START_HW_ERR;
-		goto end_error;
-	}
-
-	return 0;
-end_error:
-	return rc;
-}
 
 static int cam_jpeg_mgr_process_irq(void *priv, void *data)
 {
@@ -200,22 +88,6 @@ static int cam_jpeg_mgr_process_irq(void *priv, void *data)
 		CAM_ERR(CAM_JPEG, "irq for old request %d", rc);
 		mutex_unlock(&g_jpeg_hw_mgr.hw_mgr_mutex);
 		return -EINVAL;
-	}
-
-	p_cfg_req->num_hw_entry_processed++;
-	CAM_DBG(CAM_JPEG, "hw entry processed %d",
-		p_cfg_req->num_hw_entry_processed);
-
-	if ((task_data->result_size > 0) &&
-		(p_cfg_req->num_hw_entry_processed <
-			p_cfg_req->hw_cfg_args.num_hw_update_entries - 2)) {
-		/* start processing next entry before marking device free */
-		rc  = cam_jpeg_process_next_hw_update(priv, ctx_data,
-			&buf_data);
-		if (!rc) {
-			mutex_unlock(&g_jpeg_hw_mgr.hw_mgr_mutex);
-			return 0;
-		}
 	}
 
 	irq_cb.jpeg_hw_mgr_cb = cam_jpeg_hw_mgr_cb;
@@ -308,8 +180,7 @@ static int cam_jpeg_mgr_process_irq(void *priv, void *data)
 	}
 	buf_data.request_id =
 		PTR_TO_U64(p_cfg_req->hw_cfg_args.priv);
-	ctx_data->ctxt_event_cb(ctx_data->context_priv, CAM_CTX_EVT_ID_SUCCESS,
-		&buf_data);
+	ctx_data->ctxt_event_cb(ctx_data->context_priv, 0, &buf_data);
 
 	mutex_lock(&g_jpeg_hw_mgr.hw_mgr_mutex);
 	list_add_tail(&p_cfg_req->list, &hw_mgr->free_req_list);
@@ -417,6 +288,8 @@ static int cam_jpeg_insert_cdm_change_base(
 		CAM_ERR(CAM_JPEG, "Not enough buf offset %d len %d",
 			config_args->hw_update_entries[CAM_JPEG_CHBASE].offset,
 			ch_base_len);
+		cam_mem_put_cpu_buf(
+			config_args->hw_update_entries[CAM_JPEG_CHBASE].handle);
 		return -EINVAL;
 	}
 	CAM_DBG(CAM_JPEG, "iova %pK len %zu offset %d",
@@ -448,6 +321,9 @@ static int cam_jpeg_insert_cdm_change_base(
 	ch_base_iova_addr += size;
 	*ch_base_iova_addr = 0;
 
+	cam_mem_put_cpu_buf(
+		config_args->hw_update_entries[CAM_JPEG_CHBASE].handle);
+
 	return rc;
 }
 
@@ -456,6 +332,8 @@ static int cam_jpeg_mgr_process_cmd(void *priv, void *data)
 	int rc;
 	int i = 0;
 	struct cam_jpeg_hw_mgr *hw_mgr = priv;
+	struct cam_hw_update_entry *cmd;
+	struct cam_cdm_bl_request *cdm_cmd;
 	struct cam_hw_config_args *config_args = NULL;
 	struct cam_jpeg_hw_ctx_data *ctx_data = NULL;
 	uintptr_t request_id = 0;
@@ -545,7 +423,6 @@ static int cam_jpeg_mgr_process_cmd(void *priv, void *data)
 	irq_cb.b_set_cb = true;
 	if (!hw_mgr->devices[dev_type][0]->hw_ops.process_cmd) {
 		CAM_ERR(CAM_JPEG, "op process_cmd null ");
-		buf_data.evt_param = CAM_SYNC_JPEG_EVENT_INVLD_CMD;
 		rc = -EFAULT;
 		goto end_callcb;
 	}
@@ -555,17 +432,74 @@ static int cam_jpeg_mgr_process_cmd(void *priv, void *data)
 		&irq_cb, sizeof(irq_cb));
 	if (rc) {
 		CAM_ERR(CAM_JPEG, "SET_IRQ_CB failed %d", rc);
-		buf_data.evt_param = CAM_SYNC_JPEG_EVENT_SET_IRQ_CB;
 		goto end_callcb;
 	}
 
-	/* insert one of the cdm payloads */
-	rc = cam_jpeg_process_next_hw_update(priv, ctx_data, &buf_data);
+	if (!hw_mgr->devices[dev_type][0]->hw_ops.reset) {
+		CAM_ERR(CAM_JPEG, "op reset null ");
+		rc = -EFAULT;
+		goto end_callcb;
+	}
+	rc = hw_mgr->devices[dev_type][0]->hw_ops.reset(
+		hw_mgr->devices[dev_type][0]->hw_priv,
+		NULL, 0);
 	if (rc) {
-		CAM_ERR(CAM_JPEG, "next hw update failed %d", rc);
+		CAM_ERR(CAM_JPEG, "jpeg hw reset failed %d", rc);
 		goto end_callcb;
 	}
 
+	cdm_cmd = ctx_data->cdm_cmd;
+	cdm_cmd->type = CAM_CDM_BL_CMD_TYPE_MEM_HANDLE;
+	cdm_cmd->flag = false;
+	cdm_cmd->userdata = NULL;
+	cdm_cmd->cookie = 0;
+	cdm_cmd->cmd_arrary_count = 0;
+	cdm_cmd->gen_irq_arb = false;
+
+	rc = cam_jpeg_insert_cdm_change_base(config_args,
+		ctx_data, hw_mgr);
+	if (rc) {
+		CAM_ERR(CAM_JPEG, "insert change base failed %d", rc);
+		goto end_callcb;
+	}
+
+	CAM_DBG(CAM_JPEG, "num hw up %d", config_args->num_hw_update_entries);
+	for (i = CAM_JPEG_CFG; i < (config_args->num_hw_update_entries - 1);
+		i++) {
+		cmd = (config_args->hw_update_entries + i);
+		cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].bl_addr.mem_handle
+			= cmd->handle;
+		cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].offset =
+			cmd->offset;
+		cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].len =
+			cmd->len;
+		cdm_cmd->cmd[cdm_cmd->cmd_arrary_count].arbitrate =
+			false;
+		CAM_DBG(CAM_JPEG, "i %d entry h %d o %d l %d",
+			i, cmd->handle, cmd->offset, cmd->len);
+		cdm_cmd->cmd_arrary_count++;
+	}
+
+	rc = cam_cdm_submit_bls(
+		hw_mgr->cdm_info[dev_type][0].cdm_handle, cdm_cmd);
+	if (rc) {
+		CAM_ERR(CAM_JPEG, "Failed to apply the configs %d", rc);
+		goto end_callcb;
+	}
+
+	if (!hw_mgr->devices[dev_type][0]->hw_ops.start) {
+		CAM_ERR(CAM_JPEG, "op start null ");
+		rc = -EINVAL;
+		goto end_callcb;
+	}
+	rc = hw_mgr->devices[dev_type][0]->hw_ops.start(
+		hw_mgr->devices[dev_type][0]->hw_priv,
+		NULL, 0);
+	if (rc) {
+		CAM_ERR(CAM_JPEG, "Failed to start hw %d",
+			rc);
+		goto end_callcb;
+	}
 	p_cfg_req->submit_timestamp = ktime_get();
 
 	mutex_unlock(&hw_mgr->hw_mgr_mutex);
@@ -583,8 +517,7 @@ end_callcb:
 		}
 		buf_data.request_id =
 			(uintptr_t)p_cfg_req->hw_cfg_args.priv;
-		ctx_data->ctxt_event_cb(ctx_data->context_priv,
-			CAM_CTX_EVT_ID_ERROR, &buf_data);
+		ctx_data->ctxt_event_cb(ctx_data->context_priv, 0, &buf_data);
 	}
 end_unusedev:
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
@@ -644,7 +577,6 @@ static int cam_jpeg_mgr_config_hw(void *hw_mgr_priv, void *config_hw_args)
 
 	request_id = (uintptr_t)config_args->priv;
 	p_cfg_req->req_id = request_id;
-	p_cfg_req->num_hw_entry_processed = 0;
 	hw_update_entries = config_args->hw_update_entries;
 	CAM_DBG(CAM_JPEG, "ctx_data = %pK req_id = %lld %zd",
 		ctx_data, request_id, (uintptr_t)config_args->priv);
@@ -692,6 +624,75 @@ err_after_dq_free_list:
 	list_add_tail(&p_cfg_req->list, &hw_mgr->free_req_list);
 
 	return rc;
+}
+
+static void cam_jpeg_mgr_print_io_bufs(struct cam_packet *packet,
+	int32_t iommu_hdl, int32_t sec_mmu_hdl, uint32_t pf_buf_info,
+	bool *mem_found)
+{
+	dma_addr_t   iova_addr;
+	size_t     src_buf_size;
+	int        i;
+	int        j;
+	int        rc = 0;
+	int32_t    mmu_hdl;
+	struct cam_buf_io_cfg  *io_cfg = NULL;
+
+	if (mem_found)
+		*mem_found = false;
+
+	io_cfg = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload +
+		packet->io_configs_offset / 4);
+
+	for (i = 0; i < packet->num_io_configs; i++) {
+		for (j = 0; j < CAM_PACKET_MAX_PLANES; j++) {
+			if (!io_cfg[i].mem_handle[j])
+				break;
+
+			if (GET_FD_FROM_HANDLE(io_cfg[i].mem_handle[j]) ==
+				GET_FD_FROM_HANDLE(pf_buf_info)) {
+				CAM_INFO(CAM_JPEG,
+					"Found PF at port: %d mem %x fd: %x",
+					io_cfg[i].resource_type,
+					io_cfg[i].mem_handle[j],
+					pf_buf_info);
+				if (mem_found)
+					*mem_found = true;
+			}
+
+			CAM_INFO(CAM_JPEG, "port: %d f: %u format: %d dir %d",
+				io_cfg[i].resource_type,
+				io_cfg[i].fence,
+				io_cfg[i].format,
+				io_cfg[i].direction);
+
+			mmu_hdl = cam_mem_is_secure_buf(
+				io_cfg[i].mem_handle[j]) ? sec_mmu_hdl :
+				iommu_hdl;
+			rc = cam_mem_get_io_buf(io_cfg[i].mem_handle[j],
+				mmu_hdl, &iova_addr, &src_buf_size);
+			if (rc < 0) {
+				CAM_ERR(CAM_UTIL, "get src buf address fail");
+				continue;
+			}
+			if ((iova_addr & 0xFFFFFFFF) != iova_addr) {
+				CAM_ERR(CAM_JPEG, "Invalid mapped address");
+				rc = -EINVAL;
+				continue;
+			}
+
+			CAM_INFO(CAM_JPEG,
+				"pln %u w %u h %u stride %u slice %u size %d addr 0x%x offset 0x%x memh %x",
+				j, io_cfg[i].planes[j].width,
+				io_cfg[i].planes[j].height,
+				io_cfg[i].planes[j].plane_stride,
+				io_cfg[i].planes[j].slice_height,
+				(int32_t)src_buf_size,
+				(unsigned int)iova_addr,
+				io_cfg[i].offsets[j],
+				io_cfg[i].mem_handle[j]);
+		}
+	}
 }
 
 static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
@@ -743,10 +744,12 @@ static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
 	}
 
 	if ((packet->num_cmd_buf > 5) || !packet->num_patches ||
-		!packet->num_io_configs) {
-		CAM_ERR(CAM_JPEG, "wrong number of cmd/patch info: %u %u",
-			packet->num_cmd_buf,
-			packet->num_patches);
+		!packet->num_io_configs ||
+		(packet->num_io_configs > CAM_JPEG_IMAGE_MAX)) {
+		CAM_ERR(CAM_JPEG,
+			"wrong number of cmd/patch/io_configs info: %u %u %u",
+			packet->num_cmd_buf, packet->num_patches,
+			packet->num_io_configs);
 		return -EINVAL;
 	}
 
@@ -770,6 +773,89 @@ static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
 		sizeof(struct cam_buf_io_cfg));
 	prepare_args->pf_data->packet = packet;
 
+	if (dump_io_cfg) {
+		for (i = 0; i < packet->num_io_configs; i++)
+			CAM_INFO_RATE_LIMIT(CAM_JPEG,
+				"io_cfg[%d] dir:%u res:%u fmt:%u fence:%u h0:0x%x off0:%u h1:0x%x off1:%u st0:%u sh0:%u w0:%u hh0:%u",
+				i, io_cfg_ptr[i].direction,
+				io_cfg_ptr[i].resource_type,
+				io_cfg_ptr[i].format, io_cfg_ptr[i].fence,
+				io_cfg_ptr[i].mem_handle[0],
+				io_cfg_ptr[i].offsets[0],
+				io_cfg_ptr[i].mem_handle[1],
+				io_cfg_ptr[i].offsets[1],
+				io_cfg_ptr[i].planes[0].plane_stride,
+				io_cfg_ptr[i].planes[0].slice_height,
+				io_cfg_ptr[i].planes[0].width,
+				io_cfg_ptr[i].planes[0].height);
+	}
+
+	if (dump_io_cfg) {
+
+		{
+			for (i = 0; i < packet->num_io_configs; i++) {
+				if (io_cfg_ptr[i].direction != CAM_BUF_INPUT)
+					continue;
+				if (io_cfg_ptr[i].planes[0].width < 1000)
+					continue;
+				CAM_INFO_RATE_LIMIT(CAM_JPEG,
+					"GEOM req:%llu res:%u fmt:%u mh0:%x off0:%u mh1:%x off1:%u w:%u h:%u st:%u sh:%u mw:%u mh:%u ms:%u mz:%u mo:%u",
+					packet->header.request_id,
+					io_cfg_ptr[i].resource_type,
+					io_cfg_ptr[i].format,
+					io_cfg_ptr[i].mem_handle[0],
+					io_cfg_ptr[i].offsets[0],
+					io_cfg_ptr[i].mem_handle[1],
+					io_cfg_ptr[i].offsets[1],
+					io_cfg_ptr[i].planes[0].width,
+					io_cfg_ptr[i].planes[0].height,
+					io_cfg_ptr[i].planes[0].plane_stride,
+					io_cfg_ptr[i].planes[0].slice_height,
+					io_cfg_ptr[i].planes[1].width,
+					io_cfg_ptr[i].planes[1].height,
+					io_cfg_ptr[i].planes[1].plane_stride,
+					io_cfg_ptr[i].planes[1].slice_height,
+					io_cfg_ptr[i].planes[1].meta_stride);
+				{
+					size_t l0 = 0, l1 = 0;
+					dma_addr_t iova0 = 0, iova1 = 0;
+					size_t sz0 = 0, sz1 = 0;
+
+					cam_mem_get_io_buf(
+						io_cfg_ptr[i].mem_handle[0],
+						hw_mgr->iommu_hdl,
+						&iova0, &sz0);
+					if (io_cfg_ptr[i].mem_handle[1])
+						cam_mem_get_io_buf(
+							io_cfg_ptr[i].mem_handle[1],
+							hw_mgr->iommu_hdl,
+							&iova1, &sz1);
+					CAM_INFO_RATE_LIMIT(CAM_JPEG,
+						"IOVA h0:%x y:%llx sz0:%zu h1:%x u:%llx sz1:%zu",
+						io_cfg_ptr[i].mem_handle[0],
+						(unsigned long long)(iova0 +
+							io_cfg_ptr[i].offsets[0]),
+						sz0,
+						io_cfg_ptr[i].mem_handle[1],
+						(unsigned long long)(iova1 +
+							io_cfg_ptr[i].offsets[1]),
+						sz1);
+
+					cam_mem_mgr_get_buf_len(
+						io_cfg_ptr[i].mem_handle[0], &l0);
+					if (io_cfg_ptr[i].mem_handle[1])
+						cam_mem_mgr_get_buf_len(
+							io_cfg_ptr[i].mem_handle[1],
+							&l1);
+					CAM_INFO_RATE_LIMIT(CAM_JPEG,
+						"BUFLEN h0:%x len0:%zu h1:%x len1:%zu",
+						io_cfg_ptr[i].mem_handle[0], l0,
+						io_cfg_ptr[i].mem_handle[1], l1);
+				}
+			}
+		}
+	}
+
 	prepare_args->num_out_map_entries = 0;
 
 	for (i = 0, j = 0, k = 0; i < packet->num_io_configs; i++) {
@@ -790,7 +876,6 @@ static int cam_jpeg_mgr_prepare_hw_update(void *hw_mgr_priv,
 			i, io_cfg_ptr[i].direction, io_cfg_ptr[i].fence);
 	}
 
-	CAM_DBG(CAM_JPEG, "received num cmd buf %d", packet->num_cmd_buf);
 
 	j = prepare_args->num_hw_update_entries;
 	rc = cam_packet_util_get_kmd_buffer(packet, &kmd_buf);
@@ -1302,16 +1387,6 @@ copy_error:
 	return rc;
 }
 
-static void cam_req_mgr_process_workq_jpeg_command_queue(struct work_struct *w)
-{
-	cam_req_mgr_process_workq(w);
-}
-
-static void cam_req_mgr_process_workq_jpeg_message_queue(struct work_struct *w)
-{
-	cam_req_mgr_process_workq(w);
-}
-
 static int cam_jpeg_setup_workqs(void)
 {
 	int rc, i;
@@ -1320,8 +1395,7 @@ static int cam_jpeg_setup_workqs(void)
 		"jpeg_command_queue",
 		CAM_JPEG_WORKQ_NUM_TASK,
 		&g_jpeg_hw_mgr.work_process_frame,
-		CRM_WORKQ_USAGE_NON_IRQ, 0,
-		cam_req_mgr_process_workq_jpeg_command_queue);
+		CRM_WORKQ_USAGE_NON_IRQ, 0);
 	if (rc) {
 		CAM_ERR(CAM_JPEG, "unable to create a worker %d", rc);
 		goto work_process_frame_failed;
@@ -1331,8 +1405,7 @@ static int cam_jpeg_setup_workqs(void)
 		"jpeg_message_queue",
 		CAM_JPEG_WORKQ_NUM_TASK,
 		&g_jpeg_hw_mgr.work_process_irq_cb,
-		CRM_WORKQ_USAGE_IRQ, 0,
-		cam_req_mgr_process_workq_jpeg_message_queue);
+		CRM_WORKQ_USAGE_IRQ, 0);
 	if (rc) {
 		CAM_ERR(CAM_JPEG, "unable to create a worker %d", rc);
 		goto work_process_irq_cb_failed;
@@ -1501,18 +1574,6 @@ static int cam_jpeg_init_devices(struct device_node *of_node,
 	g_jpeg_hw_mgr.cdm_reg_map[CAM_JPEG_DEV_DMA][0] =
 		&dma_soc_info->reg_map[0];
 
-	rc = g_jpeg_hw_mgr.devices[CAM_JPEG_DEV_ENC][0]->hw_ops.process_cmd(
-		g_jpeg_hw_mgr.devices[CAM_JPEG_DEV_ENC][0]->hw_priv,
-		CAM_JPEG_CMD_GET_NUM_PID,
-		&g_jpeg_hw_mgr.num_pid[CAM_JPEG_DEV_ENC],
-		sizeof(uint32_t));
-
-	rc = g_jpeg_hw_mgr.devices[CAM_JPEG_DEV_DMA][0]->hw_ops.process_cmd(
-		g_jpeg_hw_mgr.devices[CAM_JPEG_DEV_DMA][0]->hw_priv,
-		CAM_JPEG_CMD_GET_NUM_PID,
-		&g_jpeg_hw_mgr.num_pid[CAM_JPEG_DEV_DMA],
-		sizeof(uint32_t));
-
 	*p_num_enc_dev = num_dev;
 	*p_num_dma_dev = num_dma_dev;
 
@@ -1620,6 +1681,7 @@ hw_dump:
 		CAM_WARN(CAM_JPEG, "dump offset overshoot len %zu offset %zu",
 			jpeg_dump_args.buf_len, dump_args->offset);
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
+		cam_mem_put_cpu_buf(dump_args->buf_handle);
 		return -ENOSPC;
 	}
 
@@ -1630,6 +1692,7 @@ hw_dump:
 		CAM_WARN(CAM_JPEG, "dump buffer exhaust remain %zu min %u",
 			remain_len, min_len);
 		mutex_unlock(&hw_mgr->hw_mgr_mutex);
+		cam_mem_put_cpu_buf(dump_args->buf_handle);
 		return -ENOSPC;
 	}
 
@@ -1662,110 +1725,8 @@ hw_dump:
 	CAM_DBG(CAM_JPEG, "Offset before %u after %u",
 		dump_args->offset, jpeg_dump_args.offset);
 	dump_args->offset = jpeg_dump_args.offset;
+	cam_mem_put_cpu_buf(dump_args->buf_handle);
 	return rc;
-}
-
-static void cam_jpeg_mgr_dump_pf_data(
-	struct cam_jpeg_hw_mgr  *hw_mgr,
-	struct cam_hw_cmd_args  *hw_cmd_args)
-{
-	struct cam_jpeg_hw_ctx_data    *ctx_data;
-	struct cam_packet              *packet;
-	struct cam_jpeg_match_pid_args  jpeg_pid_mid_args;
-	struct cam_buf_io_cfg          *io_cfg = NULL;
-	uint32_t                        dev_type;
-	dma_addr_t   iova_addr;
-	size_t       src_buf_size;
-	int          i, j;
-	int32_t    mmu_hdl;
-	bool      hw_pid_support = true;
-	int rc = 0;
-
-	ctx_data = (struct cam_jpeg_hw_ctx_data  *)hw_cmd_args->ctxt_to_hw_map;
-	packet  = hw_cmd_args->u.pf_args.pf_data.packet;
-
-	jpeg_pid_mid_args.fault_mid = hw_cmd_args->u.pf_args.mid;
-	jpeg_pid_mid_args.pid = hw_cmd_args->u.pf_args.pid;
-	dev_type = ctx_data->jpeg_dev_acquire_info.dev_type;
-
-	if (!hw_mgr->num_pid[dev_type]) {
-		hw_pid_support = false;
-		goto iodump;
-	}
-
-	rc = hw_mgr->devices[dev_type][0]->hw_ops.process_cmd(
-		hw_mgr->devices[dev_type][0]->hw_priv,
-		CAM_JPEG_CMD_MATCH_PID_MID,
-		&jpeg_pid_mid_args, sizeof(jpeg_pid_mid_args));
-	if (rc) {
-		CAM_ERR(CAM_JPEG, "CAM_JPEG_CMD_MATCH_PID_MID failed %d", rc);
-		return;
-	}
-
-	if (!jpeg_pid_mid_args.pid_match_found) {
-		CAM_INFO(CAM_JPEG, "This context data is not matched with pf pid and mid");
-		return;
-	}
-
-iodump:
-	io_cfg = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload +
-		packet->io_configs_offset / 4);
-
-	for (i = 0; i < packet->num_io_configs; i++) {
-		if (hw_pid_support) {
-			if (io_cfg[i].resource_type !=
-				jpeg_pid_mid_args.match_res)
-				continue;
-
-			if (i == packet->num_io_configs) {
-				CAM_ERR(CAM_JPEG,
-					"getting io port for mid resource id failed  req id:%lld res id:0x%x",
-					packet->header.request_id,
-					jpeg_pid_mid_args.match_res);
-				return;
-			}
-		}
-
-		for (j = 0; j < CAM_PACKET_MAX_PLANES; j++) {
-			if (!io_cfg[i].mem_handle[j])
-				break;
-
-			CAM_INFO(CAM_JPEG, "port: %d f: %u format: %d dir %d",
-				io_cfg[i].resource_type,
-				io_cfg[i].fence,
-				io_cfg[i].format,
-				io_cfg[i].direction);
-
-			mmu_hdl = cam_mem_is_secure_buf(
-				io_cfg[i].mem_handle[j]) ? hw_mgr->iommu_sec_hdl :
-				hw_mgr->iommu_hdl;
-			rc = cam_mem_get_io_buf(io_cfg[i].mem_handle[j],
-				mmu_hdl, &iova_addr, &src_buf_size);
-			if (rc < 0) {
-				CAM_ERR(CAM_UTIL, "get src buf address fail");
-				continue;
-			}
-			if ((iova_addr & 0xFFFFFFFF) != iova_addr) {
-				CAM_ERR(CAM_JPEG, "Invalid mapped address");
-				rc = -EINVAL;
-				continue;
-			}
-
-			CAM_INFO(CAM_JPEG,
-				"pln %u w %u h %u stride %u slice %u size %d addr 0x%x offset 0x%x memh %x",
-				j, io_cfg[i].planes[j].width,
-				io_cfg[i].planes[j].height,
-				io_cfg[i].planes[j].plane_stride,
-				io_cfg[i].planes[j].slice_height,
-				(int32_t)src_buf_size,
-				(unsigned int)iova_addr,
-				io_cfg[i].offsets[j],
-				io_cfg[i].mem_handle[j]);
-		}
-
-		if (hw_pid_support)
-			return;
-	}
 }
 
 static int cam_jpeg_mgr_cmd(void *hw_mgr_priv, void *cmd_args)
@@ -1781,11 +1742,15 @@ static int cam_jpeg_mgr_cmd(void *hw_mgr_priv, void *cmd_args)
 
 	switch (hw_cmd_args->cmd_type) {
 	case CAM_HW_MGR_CMD_DUMP_PF_INFO:
-		cam_jpeg_mgr_dump_pf_data(hw_mgr, hw_cmd_args);
+		cam_jpeg_mgr_print_io_bufs(
+			hw_cmd_args->u.pf_args.pf_data.packet,
+			hw_mgr->iommu_hdl,
+			hw_mgr->iommu_sec_hdl,
+			hw_cmd_args->u.pf_args.buf_info,
+			hw_cmd_args->u.pf_args.mem_found);
 		break;
 	default:
-		CAM_ERR(CAM_JPEG, "Invalid cmd :%d",
-			hw_cmd_args->cmd_type);
+		CAM_ERR(CAM_JPEG, "Invalid cmd");
 	}
 
 	return rc;

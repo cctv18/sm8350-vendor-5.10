@@ -340,91 +340,38 @@ csiphy_reg_t csiphy_3ph_v1_2_3_reg[MAX_LANES][MAX_SETTINGS_PER_LANE] = {
 	},
 };
 
+
 struct data_rate_settings_t data_rate_delta_table_1_2_3 = {
 	.num_data_rate_settings = 3,
 	.data_rate_settings = {
 		{
-			/* (2.5 * 10**3 * 2.28) rounded value*/
+			/* (2.5 * 10**3 * 2.28) rounded value */
 			.bandwidth = 5700000000,
-			.data_rate_reg_array_size = 1,
-			.per_lane_info = {
-				{
-					.lane_identifier = CPHY_LANE_0,
-					.csiphy_data_rate_regs = {
-						{0x9B4, 0x08, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_1,
-					.csiphy_data_rate_regs = {
-						{0xAB4, 0x08, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_2,
-					.csiphy_data_rate_regs = {
-						{0xBB4, 0x08, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
+			.data_rate_reg_array_size = 3,
+			.csiphy_data_rate_regs = {
+				{0x9B4, 0x08, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xAB4, 0x08, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xBB4, 0x08, 0x0A, CSIPHY_DEFAULT_PARAMS},
 			},
 		},
 		{
 			/* (3.5 * 10**3 * 2.28) rounded value */
 			.bandwidth = 7980000000,
-			.data_rate_reg_array_size = 1,
-			.per_lane_info = {
-				{
-					.lane_identifier = CPHY_LANE_0,
-					.csiphy_data_rate_regs = {
-						{0x9B4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_1,
-					.csiphy_data_rate_regs = {
-						{0xAB4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_2,
-					.csiphy_data_rate_regs = {
-						{0xBB4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
+			.data_rate_reg_array_size = 3,
+			.csiphy_data_rate_regs = {
+				{0x9B4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xAB4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xBB4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
 			},
 		},
 		{
 			/* (4.5 * 10**3 * 2.28) rounded value */
 			.bandwidth = 10260000000,
-			.data_rate_reg_array_size = 1,
-			.per_lane_info = {
-				{
-					.lane_identifier = CPHY_LANE_0,
-					.csiphy_data_rate_regs = {
-						{0x9B4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_1,
-					.csiphy_data_rate_regs = {
-						{0xAB4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
-				{
-					.lane_identifier = CPHY_LANE_2,
-					.csiphy_data_rate_regs = {
-						{0xBB4, 0x04, 0x0A,
-							CSIPHY_DEFAULT_PARAMS},
-					},
-				},
+			.data_rate_reg_array_size = 3,
+			.csiphy_data_rate_regs = {
+				{0x9B4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xAB4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
+				{0xBB4, 0x04, 0x0A, CSIPHY_DEFAULT_PARAMS},
 			},
 		},
 	},

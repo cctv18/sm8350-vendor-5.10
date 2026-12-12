@@ -196,7 +196,7 @@ static struct cam_camnoc_irq_err
 		},
 	},
 	{
-		.irq_type = CAM_CAMNOC_HW_IRQ_IFE_UBWC_STATS_1_ENCODE_ERROR,
+		.irq_type = CAM_CAMNOC_HW_IRQ_IFE_UBWC_STATS_ENCODE_ERROR,
 		.enable = true,
 		.sbm_port = 0x1000, /* SBM_FAULTINSTATUS0_LOW_PORT12_MASK */
 		.err_enable = {
@@ -484,7 +484,7 @@ static struct cam_camnoc_specific
 		},
 	},
 	{
-		.port_type = CAM_CAMNOC_IFE_RDI_WR_1,
+		.port_type = CAM_CAMNOC_IFE_RDI_WR,
 		.enable = true,
 		.priority_lut_low = {
 			.enable = true,
@@ -623,7 +623,7 @@ static struct cam_camnoc_specific
 		},
 	},
 	{
-		.port_type = CAM_CAMNOC_IFE_UBWC_STATS_1,
+		.port_type = CAM_CAMNOC_IFE_UBWC_STATS,
 		.enable = true,
 		.priority_lut_low = {
 			.enable = true,
@@ -1047,5 +1047,6 @@ static struct cam_cpas_camnoc_qchannel cam580_cpas100_qchannel_info = {
 	.qchannel_ctrl   = 0x5C,
 	.qchannel_status = 0x60,
 };
+
 #endif /* _CPASTOP_V580_100_H_ */
 

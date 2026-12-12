@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_MEM_MGR_API_H_
@@ -15,7 +16,8 @@
  * @size    : Size of memory requested for allocation
  * @align   : Alignment of requested memory
  * @smmu_hdl: SMMU handle to identify context bank where memory will be mapped
- * @flags: Flags to indicate cached/uncached property
+ * @flags   : Flags to indicate cached/uncached property
+ * @region  : Region where memory should be allocated
  */
 struct cam_mem_mgr_request_desc {
 	uint64_t size;
@@ -82,13 +84,46 @@ int cam_mem_get_io_buf(int32_t buf_handle, int32_t mmu_handle,
  *
  * @buf_handle: Handle for the buffer
  * @vaddr_ptr : pointer to kernel virtual address
- * @len       : Length of the buffer
+ * @len_ptr   : Length of the buffer
  *
  * @return Status of operation. Negative in case of error. Zero otherwise.
  */
 int cam_mem_get_cpu_buf(int32_t buf_handle, uintptr_t *vaddr_ptr,
 	size_t *len);
 
+/**
+ * @brief: This indicates end of CPU access
+ *
+ * @buf_handle: Handle for the buffer
+ *
+ */
+void cam_mem_put_cpu_buf(int32_t buf_handle);
+
+/**
+ * @brief: Dump a buffer region to a file through dma_buf vmap
+ *
+ * @buf_handle: Handle of the buffer
+ * @offset    : Byte offset inside the buffer
+ * @want      : Maximum number of bytes to dump
+ * @path      : Destination file path
+ * @hdr       : Optional text header written before the payload
+ *
+ * @return Status of operation. Negative in case of error. Zero otherwise.
+ */
+int cam_mem_mgr_get_buf_len(int32_t buf_handle, size_t *len);
+/**
+ * @brief: Dump a buffer region to a file through dma_buf vmap
+ *
+ * @buf_handle: Handle of the buffer
+ * @offset    : Byte offset inside the buffer
+ * @want      : Maximum number of bytes to dump
+ * @path      : Destination file path
+ * @hdr       : Optional text header written before the payload
+ *
+ * @return Status of operation. Negative in case of error. Zero otherwise.
+ */
+int cam_mem_mgr_dump_buf(int32_t buf_handle, uint32_t offset,
+	uint32_t want, const char *path, const char *hdr);
 static inline bool cam_mem_is_secure_buf(int32_t buf_handle)
 {
 	return CAM_MEM_MGR_IS_SECURE_HDL(buf_handle);

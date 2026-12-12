@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/device.h>
@@ -14,7 +14,6 @@
 #include "cam_fd_context.h"
 #include "cam_fd_hw_mgr.h"
 #include "cam_fd_hw_mgr_intf.h"
-#include "camera_main.h"
 
 #define CAM_FD_DEV_NAME "cam-fd"
 
@@ -44,8 +43,11 @@ static int cam_fd_dev_open(struct v4l2_subdev *sd,
 {
 	struct cam_fd_dev *fd_dev = &g_fd_dev;
 
+	cam_req_mgr_rwsem_read_op(CAM_SUBDEV_LOCK);
+
 	if (!fd_dev->probe_done) {
 		CAM_ERR(CAM_FD, "FD Dev not initialized, fd_dev=%pK", fd_dev);
+		cam_req_mgr_rwsem_read_op(CAM_SUBDEV_UNLOCK);
 		return -ENODEV;
 	}
 
@@ -53,6 +55,8 @@ static int cam_fd_dev_open(struct v4l2_subdev *sd,
 	fd_dev->open_cnt++;
 	CAM_DBG(CAM_FD, "FD Subdev open count %d", fd_dev->open_cnt);
 	mutex_unlock(&fd_dev->lock);
+
+	cam_req_mgr_rwsem_read_op(CAM_SUBDEV_UNLOCK);
 
 	return 0;
 }
@@ -88,14 +92,12 @@ static const struct v4l2_subdev_internal_ops cam_fd_subdev_internal_ops = {
 	.close = cam_fd_dev_close,
 };
 
-static int cam_fd_dev_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_fd_dev_probe(struct platform_device *pdev)
 {
 	int rc;
 	int i;
 	struct cam_hw_mgr_intf hw_mgr_intf;
 	struct cam_node *node;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	g_fd_dev.sd.internal_ops = &cam_fd_subdev_internal_ops;
 
@@ -134,7 +136,8 @@ static int cam_fd_dev_component_bind(struct device *dev,
 
 	mutex_init(&g_fd_dev.lock);
 	g_fd_dev.probe_done = true;
-	CAM_DBG(CAM_FD, "Component bound successfully");
+
+	CAM_DBG(CAM_FD, "Camera FD probe complete");
 
 	return 0;
 
@@ -150,11 +153,9 @@ unregister_subdev:
 	return rc;
 }
 
-static void cam_fd_dev_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_fd_dev_remove(struct platform_device *pdev)
 {
 	int i, rc;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	for (i = 0; i < CAM_CTX_MAX; i++) {
 		rc = cam_fd_context_deinit(&g_fd_dev.fd_ctx[i]);
@@ -173,29 +174,8 @@ static void cam_fd_dev_component_unbind(struct device *dev,
 
 	mutex_destroy(&g_fd_dev.lock);
 	g_fd_dev.probe_done = false;
-}
-
-const static struct component_ops cam_fd_dev_component_ops = {
-	.bind = cam_fd_dev_component_bind,
-	.unbind = cam_fd_dev_component_unbind,
-};
-
-static int cam_fd_dev_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_FD, "Adding FD dev component");
-	rc = component_add(&pdev->dev, &cam_fd_dev_component_ops);
-	if (rc)
-		CAM_ERR(CAM_FD, "failed to add component rc: %d", rc);
 
 	return rc;
-}
-
-static int cam_fd_dev_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_fd_dev_component_ops);
-	return 0;
 }
 
 static const struct of_device_id cam_fd_dt_match[] = {
@@ -205,7 +185,7 @@ static const struct of_device_id cam_fd_dt_match[] = {
 	{}
 };
 
-struct platform_driver cam_fd_driver = {
+static struct platform_driver cam_fd_driver = {
 	.probe = cam_fd_dev_probe,
 	.remove = cam_fd_dev_remove,
 	.driver = {

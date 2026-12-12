@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_cci_dev.h"
 #include "cam_req_mgr_dev.h"
 #include "cam_cci_soc.h"
 #include "cam_cci_core.h"
-#include "camera_main.h"
 
 #define CCI_MAX_DELAY 1000000
 
@@ -34,8 +34,8 @@ static long cam_cci_subdev_ioctl(struct v4l2_subdev *sd,
 	int32_t rc = 0;
 
 	if (arg == NULL) {
-		CAM_ERR(CAM_CCI, "Args is Null");
-		return -EINVAL;
+		CAM_ERR(CAM_CCI, "Invalid Args");
+		return rc;
 	}
 
 	switch (cmd) {
@@ -73,9 +73,8 @@ irqreturn_t cam_cci_irq(int irq_num, void *data)
 
 	irq_status0 = cam_io_r_mb(base + CCI_IRQ_STATUS_0_ADDR);
 	irq_status1 = cam_io_r_mb(base + CCI_IRQ_STATUS_1_ADDR);
-	CAM_DBG(CAM_CCI,
-		"BASE: %pK, irq0:%x irq1:%x",
-		base, irq_status0, irq_status1);
+	CAM_DBG(CAM_CCI, "BASE: %pK", base);
+	CAM_DBG(CAM_CCI, "irq0:%x irq1:%x", irq_status0, irq_status1);
 
 	if (irq_status0 & CCI_IRQ_STATUS_0_RST_DONE_ACK_BMSK) {
 		struct cam_cci_master_info *cci_master_info;
@@ -86,8 +85,9 @@ irqreturn_t cam_cci_irq(int irq_num, void *data)
 			if (!cci_master_info->status)
 				complete(&cci_master_info->reset_complete);
 
-			complete_all(&cci_master_info->rd_done);
-			complete_all(&cci_master_info->th_complete);
+			complete(&cci_master_info->rd_done);
+			complete(&cci_master_info->th_complete);
+			cci_master_info->status = 0;
 		}
 		if (cci_dev->cci_master_info[MASTER_1].reset_pending == true) {
 			cci_master_info = &cci_dev->cci_master_info[MASTER_1];
@@ -96,8 +96,9 @@ irqreturn_t cam_cci_irq(int irq_num, void *data)
 			if (!cci_master_info->status)
 				complete(&cci_master_info->reset_complete);
 
-			complete_all(&cci_master_info->rd_done);
-			complete_all(&cci_master_info->th_complete);
+			complete(&cci_master_info->rd_done);
+			complete(&cci_master_info->th_complete);
+			cci_master_info->status = 0;
 		}
 	}
 
@@ -231,64 +232,58 @@ irqreturn_t cam_cci_irq(int irq_num, void *data)
 	if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_ERROR_BMSK) {
 		cci_dev->cci_master_info[MASTER_0].status = -EINVAL;
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_Q0_NACK_ERROR_BMSK) {
-			CAM_ERR(CAM_CCI,
-				"Base:%pK,cci: %d, M0_Q0 NACK ERROR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
+			CAM_ERR(CAM_CCI, "Base:%pK, M0_Q0 NACK ERROR: 0x%x",
+				base, irq_status0);
 			cam_cci_dump_registers(cci_dev, MASTER_0,
 					QUEUE_0);
 			complete_all(&cci_dev->cci_master_info[MASTER_0]
 				.report_q[QUEUE_0]);
 		}
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_Q1_NACK_ERROR_BMSK) {
-			CAM_ERR(CAM_CCI,
-				"Base:%pK,cci: %d, M0_Q1 NACK ERROR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
+			CAM_ERR(CAM_CCI, "Base:%pK, M0_Q1 NACK ERROR: 0x%x",
+				base, irq_status0);
 			cam_cci_dump_registers(cci_dev, MASTER_0,
 					QUEUE_1);
 			complete_all(&cci_dev->cci_master_info[MASTER_0]
-			.report_q[QUEUE_1]);
+				.report_q[QUEUE_1]);
 		}
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_Q0Q1_ERROR_BMSK)
 			CAM_ERR(CAM_CCI,
-			"Base:%pK, cci: %d, M0 QUEUE_OVER/UNDER_FLOW OR CMD ERR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
+			"Base:%pK, M0 QUEUE_OVER/UNDER_FLOW OR CMD ERR: 0x%x",
+				base, irq_status0);
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_RD_ERROR_BMSK)
 			CAM_ERR(CAM_CCI,
 				"Base: %pK, M0 RD_OVER/UNDER_FLOW ERROR: 0x%x",
 				base, irq_status0);
-
 		cci_dev->cci_master_info[MASTER_0].reset_pending = true;
 		cam_io_w_mb(CCI_M0_RESET_RMSK, base + CCI_RESET_CMD_ADDR);
 	}
 	if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M1_ERROR_BMSK) {
 		cci_dev->cci_master_info[MASTER_1].status = -EINVAL;
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M1_Q0_NACK_ERROR_BMSK) {
-			CAM_ERR(CAM_CCI,
-				"Base:%pK, cci: %d, M1_Q0 NACK ERROR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
+			CAM_ERR(CAM_CCI, "Base:%pK, M1_Q0 NACK ERROR: 0x%x",
+				base, irq_status0);
 			cam_cci_dump_registers(cci_dev, MASTER_1,
 					QUEUE_0);
 			complete_all(&cci_dev->cci_master_info[MASTER_1]
-			.report_q[QUEUE_0]);
+				.report_q[QUEUE_0]);
 		}
 		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M1_Q1_NACK_ERROR_BMSK) {
-			CAM_ERR(CAM_CCI,
-				"Base:%pK, cci: %d, M1_Q1 NACK ERROR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
+			CAM_ERR(CAM_CCI, "Base:%pK, M1_Q1 NACK ERROR: 0x%x",
+				base, irq_status0);
 			cam_cci_dump_registers(cci_dev, MASTER_1,
 				QUEUE_1);
 			complete_all(&cci_dev->cci_master_info[MASTER_1]
-			.report_q[QUEUE_1]);
+				.report_q[QUEUE_1]);
 		}
-		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M1_Q0Q1_ERROR_BMSK)
+		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_Q0Q1_ERROR_BMSK)
 			CAM_ERR(CAM_CCI,
-			"Base:%pK, cci: %d, M1 QUEUE_OVER_UNDER_FLOW OR CMD ERROR:0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
-		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M1_RD_ERROR_BMSK)
+			"Base:%pK, M1 QUEUE_OVER_UNDER_FLOW OR CMD ERROR:0x%x",
+				base, irq_status0);
+		if (irq_status0 & CCI_IRQ_STATUS_0_I2C_M0_RD_ERROR_BMSK)
 			CAM_ERR(CAM_CCI,
-				"Base:%pK, cci: %d, M1 RD_OVER/UNDER_FLOW ERROR: 0x%x",
-				base, cci_dev->soc_info.index, irq_status0);
-
+				"Base:%pK, M1 RD_OVER/UNDER_FLOW ERROR: 0x%x",
+				base, irq_status0);
 		cci_dev->cci_master_info[MASTER_1].reset_pending = true;
 		cam_io_w_mb(CCI_M1_RESET_RMSK, base + CCI_RESET_CMD_ADDR);
 	}
@@ -445,21 +440,18 @@ end:
 	return rc;
 }
 
-static int cam_cci_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_cci_platform_probe(struct platform_device *pdev)
 {
 	struct cam_cpas_register_params cpas_parms;
 	struct cci_device *new_cci_dev;
 	struct cam_hw_soc_info *soc_info = NULL;
 	int rc = 0;
-	struct platform_device *pdev = to_platform_device(dev);
 
-	new_cci_dev = devm_kzalloc(&pdev->dev, sizeof(struct cci_device),
+	new_cci_dev = kzalloc(sizeof(struct cci_device),
 		GFP_KERNEL);
-	if (!new_cci_dev) {
-		CAM_ERR(CAM_CCI, "Memory allocation failed for cci_dev");
+	if (!new_cci_dev)
 		return -ENOMEM;
-	}
+
 	soc_info = &new_cci_dev->soc_info;
 
 	new_cci_dev->v4l2_dev_str.pdev = pdev;
@@ -470,7 +462,7 @@ static int cam_cci_component_bind(struct device *dev,
 
 	rc = cam_cci_parse_dt_info(pdev, new_cci_dev);
 	if (rc < 0) {
-		CAM_ERR(CAM_CCI, "Resource get Failed rc:%d", rc);
+		CAM_ERR(CAM_CCI, "Resource get Failed: %d", rc);
 		goto cci_no_resource;
 	}
 
@@ -490,7 +482,7 @@ static int cam_cci_component_bind(struct device *dev,
 
 	rc = cam_register_subdev(&(new_cci_dev->v4l2_dev_str));
 	if (rc < 0) {
-		CAM_ERR(CAM_CCI, "Fail with cam_register_subdev rc: %d", rc);
+		CAM_ERR(CAM_CCI, "Fail with cam_register_subdev");
 		goto cci_no_resource;
 	}
 
@@ -504,7 +496,7 @@ static int cam_cci_component_bind(struct device *dev,
 
 	g_cci_subdev[soc_info->index] = &new_cci_dev->v4l2_dev_str.sd;
 	mutex_init(&(new_cci_dev->init_mutex));
-	CAM_DBG(CAM_CCI, "Device Type :%d", soc_info->index);
+	CAM_INFO(CAM_CCI, "Device Type :%d", soc_info->index);
 
 	cpas_parms.cam_cpas_client_cb = NULL;
 	cpas_parms.cell_index = soc_info->index;
@@ -513,10 +505,9 @@ static int cam_cci_component_bind(struct device *dev,
 	strlcpy(cpas_parms.identifier, "cci", CAM_HW_IDENTIFIER_LENGTH);
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {
-		CAM_ERR(CAM_CCI, "CPAS registration failed rc:%d", rc);
+		CAM_ERR(CAM_CCI, "CPAS registration failed");
 		goto cci_unregister_subdev;
 	}
-
 	CAM_DBG(CAM_CCI, "CPAS registration successful handle=%d",
 		cpas_parms.client_handle);
 	new_cci_dev->cpas_handle = cpas_parms.client_handle;
@@ -526,22 +517,17 @@ static int cam_cci_component_bind(struct device *dev,
 		CAM_WARN(CAM_CCI, "debugfs creation failed");
 		rc = 0;
 	}
-	CAM_DBG(CAM_CCI, "Component bound successfully");
 	return rc;
 
 cci_unregister_subdev:
 	cam_unregister_subdev(&(new_cci_dev->v4l2_dev_str));
 cci_no_resource:
-	devm_kfree(&pdev->dev, new_cci_dev);
+	kfree(new_cci_dev);
 	return rc;
 }
 
-static void cam_cci_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_cci_device_remove(struct platform_device *pdev)
 {
-	int rc = 0;
-	struct platform_device *pdev = to_platform_device(dev);
-
 	struct v4l2_subdev *subdev = platform_get_drvdata(pdev);
 	struct cci_device *cci_dev =
 		v4l2_get_subdevdata(subdev);
@@ -549,33 +535,7 @@ static void cam_cci_component_unbind(struct device *dev,
 	cam_cpas_unregister_client(cci_dev->cpas_handle);
 	debugfs_remove_recursive(debugfs_root);
 	cam_cci_soc_remove(pdev, cci_dev);
-	rc = cam_unregister_subdev(&(cci_dev->v4l2_dev_str));
-	if (rc < 0)
-		CAM_ERR(CAM_CCI, "Fail with cam_unregister_subdev. rc:%d", rc);
-
 	devm_kfree(&pdev->dev, cci_dev);
-}
-
-const static struct component_ops cam_cci_component_ops = {
-	.bind = cam_cci_component_bind,
-	.unbind = cam_cci_component_unbind,
-};
-
-static int cam_cci_platform_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_CCI, "Adding CCI component");
-	rc = component_add(&pdev->dev, &cam_cci_component_ops);
-	if (rc)
-		CAM_ERR(CAM_CCI, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-
-static int cam_cci_device_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_cci_component_ops);
 	return 0;
 }
 
@@ -586,7 +546,7 @@ static const struct of_device_id cam_cci_dt_match[] = {
 
 MODULE_DEVICE_TABLE(of, cam_cci_dt_match);
 
-struct platform_driver cci_driver = {
+static struct platform_driver cci_driver = {
 	.probe = cam_cci_platform_probe,
 	.remove = cam_cci_device_remove,
 	.driver = {

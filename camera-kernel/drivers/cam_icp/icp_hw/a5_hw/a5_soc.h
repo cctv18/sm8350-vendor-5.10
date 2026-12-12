@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #ifndef CAM_A5_SOC_H
@@ -18,7 +18,7 @@ struct a5_ubwc_cfg_ext {
 };
 
 struct a5_soc_info {
-	const char *fw_name;
+	char *fw_name;
 	bool ubwc_config_ext;
 	uint32_t a5_qos_val;
 	union {
@@ -29,8 +29,6 @@ struct a5_soc_info {
 
 int cam_a5_init_soc_resources(struct cam_hw_soc_info *soc_info,
 	irq_handler_t a5_irq_handler, void *irq_data);
-
-void cam_a5_deinit_soc_resources(struct cam_hw_soc_info *soc_info);
 
 int cam_a5_enable_soc_resources(struct cam_hw_soc_info *soc_info);
 

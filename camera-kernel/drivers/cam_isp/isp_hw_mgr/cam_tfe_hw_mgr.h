@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_TFE_HW_MGR_H_
@@ -30,6 +31,7 @@
  * @enable_recovery:           enable recovery
  * @enable_csid_recovery:      enable csid recovery
  * @camif_debug:               enable sensor diagnosis status
+ * @set_tpg_pattern:           tpg pattern information
  * @enable_reg_dump:           enable reg dump on error;
  * @per_req_reg_dump:          Enable per request reg dump
  *
@@ -40,6 +42,7 @@ struct cam_tfe_hw_mgr_debug {
 	uint32_t       enable_recovery;
 	uint32_t       enable_csid_recovery;
 	uint32_t       camif_debug;
+	uint32_t       set_tpg_pattern;
 	uint32_t       enable_reg_dump;
 	uint32_t       per_req_reg_dump;
 };
@@ -66,11 +69,13 @@ struct cam_tfe_hw_mgr_debug {
  * @cdm_cmd                   cdm base and length request pointer
  * @last_submit_bl_cmd        last submiited CDM BL command data
  * @config_done_complete      indicator for configuration complete
+ * @sof_cnt                   sof count value per core, used for dual TFE
+ * @epoch_cnt                 epoch count value per core, used for dual TFE
+ * @eof_cnt                   eof count value per core, used for dual TFE
  * @overflow_pending          flat to specify the overflow is pending for the
  *                            context
  * @cdm_done                  flag to indicate cdm has finished writing shadow
  *                            registers
- * @last_cdm_done_req:        Last CDM done request
  * @is_rdi_only_context       flag to specify the context has only rdi resource
  * @reg_dump_buf_desc:        cmd buffer descriptors for reg dump
  * @num_reg_dump_buf:         count of descriptors in reg_dump_buf_desc
@@ -111,9 +116,11 @@ struct cam_tfe_hw_mgr_ctx {
 	struct cam_cdm_bl_info          last_submit_bl_cmd;
 	struct completion               config_done_complete;
 
+	uint32_t                        sof_cnt[CAM_TFE_HW_NUM_MAX];
+	uint32_t                        epoch_cnt[CAM_TFE_HW_NUM_MAX];
+	uint32_t                        eof_cnt[CAM_TFE_HW_NUM_MAX];
 	atomic_t                        overflow_pending;
 	atomic_t                        cdm_done;
-	uint64_t                        last_cdm_done_req;
 	uint32_t                        is_rdi_only_context;
 	struct cam_cmd_buf_desc         reg_dump_buf_desc[
 						CAM_REG_DUMP_MAX_BUF_ENTRIES];
@@ -150,14 +157,13 @@ struct cam_tfe_hw_mgr_ctx {
  * @tfe_dev_caps           tfe device capability per core
  * @work q                 work queue for TFE hw manager
  * @debug_cfg              debug configuration
- * @support_consumed_addr  indicate whether hw supports last consumed address
  * @ctx_lock               Spinlock for HW manager
  */
 struct cam_tfe_hw_mgr {
 	struct cam_isp_hw_mgr          mgr_common;
 	struct cam_hw_intf            *tpg_devices[CAM_TOP_TPG_HW_NUM_MAX];
 	struct cam_hw_intf            *csid_devices[CAM_TFE_CSID_HW_NUM_MAX];
-	struct cam_isp_hw_intf_data   *tfe_devices[CAM_TFE_HW_NUM_MAX];
+	struct cam_hw_intf            *tfe_devices[CAM_TFE_HW_NUM_MAX];
 	struct cam_soc_reg_map        *cdm_reg_map[CAM_TFE_HW_NUM_MAX];
 	struct mutex                   ctx_mutex;
 	atomic_t                       active_ctx_cnt;
@@ -170,7 +176,6 @@ struct cam_tfe_hw_mgr {
 	struct cam_tfe_hw_get_hw_cap   tfe_dev_caps[CAM_TFE_HW_NUM_MAX];
 	struct cam_req_mgr_core_workq *workq;
 	struct cam_tfe_hw_mgr_debug    debug_cfg;
-	bool                           support_consumed_addr;
 	spinlock_t                     ctx_lock;
 };
 
@@ -202,17 +207,10 @@ struct cam_tfe_hw_event_recovery_data {
  */
 #ifdef CONFIG_SPECTRA_TFE
 int cam_tfe_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl);
-void cam_tfe_hw_mgr_deinit(void);
 #else
-static inline int cam_tfe_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf,
-	int *iommu_hdl)
+int cam_tfe_hw_mgr_init(struct cam_hw_mgr_intf *hw_mgr_intf, int *iommu_hdl)
 {
-	return -EINVAL;
-}
-
-static inline void cam_tfe_hw_mgr_deinit(void)
-{
+	return 0;
 }
 #endif
-
 #endif /* _CAM_TFE_HW_MGR_H_ */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_TOP_TPG_SOC_H_
@@ -37,12 +37,11 @@ struct cam_top_tpg_device_soc_info {
  * @brief:                 csid initialization function for the soc info
  *
  * @soc_info:              soc info structure pointer
- * @tpg_irq_handler:       irq handler function to be registered
  * @irq_data:              irq data for the callback function
  *
  */
 int cam_top_tpg_init_soc_resources(struct cam_hw_soc_info *soc_info,
-	irq_handler_t tpg_irq_handler, void *irq_data);
+	void *irq_data);
 
 /**
  * cam_top_tpg_deinit_soc_resources()

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, The Linux Foundation. All rights reserved.
  */
 #include <linux/slab.h>
 #include "cam_top_tpg_soc.h"
@@ -8,7 +8,7 @@
 #include "cam_debug_util.h"
 
 int cam_top_tpg_init_soc_resources(struct cam_hw_soc_info *soc_info,
-	irq_handler_t tpg_irq_handler, void *irq_data)
+	void *irq_data)
 {
 	int rc = 0;
 	struct cam_cpas_register_params   cpas_register_param;
@@ -26,7 +26,7 @@ int cam_top_tpg_init_soc_resources(struct cam_hw_soc_info *soc_info,
 		return rc;
 
 	/* Need to see if we want post process the clock list */
-	rc = cam_soc_util_request_platform_resource(soc_info, tpg_irq_handler,
+	rc = cam_soc_util_request_platform_resource(soc_info, NULL,
 		irq_data);
 
 	if (rc < 0) {

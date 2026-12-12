@@ -241,4 +241,5 @@ static struct cam_cpas_camnoc_qchannel cam520_cpas100_qchannel_info = {
 	.qchannel_ctrl   = 0x14,
 	.qchannel_status = 0x18,
 };
+
 #endif /* _CPASTOP_V520_100_H_ */

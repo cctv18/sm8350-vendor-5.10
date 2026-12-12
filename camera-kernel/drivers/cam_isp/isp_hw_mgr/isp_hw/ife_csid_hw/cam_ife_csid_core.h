@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_IFE_CSID_HW_H_
@@ -71,14 +71,8 @@
 #define CSID_DEBUG_ENABLE_CPHY_PKT_CAPTURE        BIT(6)
 #define CSID_DEBUG_ENABLE_HBI_VBI_INFO            BIT(7)
 #define CSID_DEBUG_DISABLE_EARLY_EOF              BIT(8)
-#define CSID_DEBUG_ENABLE_UNMAPPED_VC_DT_IRQ      BIT(9)
 
 #define CAM_CSID_EVT_PAYLOAD_MAX                  10
-#define CAM_CSID_MIN_HBI_CFG_MAX_VAL              0xF
-
-#define CAM_CSID_RESOLUTION_22MP_WIDTH            5612
-#define CAM_CSID_RESOLUTION_25MP_WIDTH            6048
-#define CAM_CSID_RESOLUTION_28MP_WIDTH            7308
 
 /* enum cam_csid_path_halt_mode select the path halt mode control */
 enum cam_csid_path_halt_mode {
@@ -165,9 +159,6 @@ struct cam_ife_csid_pxl_reg_offset {
 	uint32_t quad_cfa_bin_en_shift_val;
 	uint32_t ccif_violation_en;
 	uint32_t overflow_ctrl_en;
-	uint32_t hblank_cfg_shift_val;
-	uint32_t halt_master_sel_en;
-	uint32_t halt_sel_internal_master_val;
 };
 
 struct cam_ife_csid_rdi_reg_offset {
@@ -400,10 +391,6 @@ struct cam_ife_csid_common_reg_offset {
 	uint32_t measure_en_hbi_vbi_cnt_mask;
 	uint32_t format_measure_en_val;
 	uint32_t num_bytes_out_shift_val;
-	uint32_t format_measure_width_shift_val;
-	uint32_t format_measure_width_mask_val;
-	uint32_t format_measure_height_shift_val;
-	uint32_t format_measure_height_mask_val;
 };
 
 /**
@@ -433,14 +420,12 @@ struct cam_ife_csid_reg_offset {
  *
  * @csid_reg:        csid register offsets
  * @hw_dts_version:  HW DTS version
- * @hw_reg_version:  HW Version read from register
  * @csid_max_clk:    maximim csid clock
  *
  */
 struct cam_ife_csid_hw_info {
 	const struct cam_ife_csid_reg_offset   *csid_reg;
 	uint32_t                                hw_dts_version;
-	uint32_t                                hw_reg_version;
 	uint32_t                                csid_max_clk;
 
 };
@@ -487,7 +472,6 @@ struct cam_ife_csid_tpg_cfg  {
  * @cnt:              Cid resource reference count.
  * @tpg_set:          Tpg used for this cid resource
  * @is_valid_vc1_dt1: Valid vc1 and dt1
- * @init_cnt          cid resource init count
  *
  */
 struct cam_ife_csid_cid_data {
@@ -498,7 +482,6 @@ struct cam_ife_csid_cid_data {
 	uint32_t                     cnt;
 	uint32_t                     tpg_set;
 	uint32_t                     is_valid_vc1_dt1;
-	uint32_t                     init_cnt;
 };
 
 
@@ -527,7 +510,6 @@ struct cam_ife_csid_cid_data {
  *                  Slave will synchronize with master Start and stop operations
  * @clk_rate        Clock rate
  * @num_bytes_out:  Number of output bytes per cycle
- * @hblank_cnt:     HBI count
  *
  */
 struct cam_ife_csid_path_cfg {
@@ -553,7 +535,6 @@ struct cam_ife_csid_path_cfg {
 	uint32_t                        horizontal_bin;
 	uint32_t                        qcfa_bin;
 	uint32_t                        num_bytes_out;
-	uint32_t                        hblank_cnt;
 };
 
 /**
@@ -601,18 +582,17 @@ struct cam_csid_evt_payload {
  * @csid_udin_reset_complete: udi n completion
  * @csid_debug:               csid debug information to enable the SOT, EOT,
  *                            SOF, EOF, measure etc in the csid hw
- * @clk_rate                  Current clock rate
+ * @clk_rate                  Clock rate
  * @sof_irq_triggered:        Flag is set on receiving event to enable sof irq
  *                            incase of SOF freeze.
- * @is_resetting:             informs whether reset is started or not.
  * @irq_debug_cnt:            Counter to track sof irq's when above flag is set.
  * @error_irq_count           Error IRQ count, if continuous error irq comes
  *                            need to stop the CSID and mask interrupts.
  * @binning_enable            Flag is set if hardware supports QCFA binning
  * @binning_supported         Flag is set if sensor supports QCFA binning
- * @first_sof_ts              first bootime stamp at the start
+ *
+ * @prev_boot_timestamp       first bootime stamp at the start
  * @prev_qtimer_ts            stores csid timestamp
- * @epd_supported             Flag is set if sensor supports EPD
  * @fatal_err_detected        flag to indicate fatal errror is reported
  * @event_cb                  Callback to hw manager if CSID event reported
  */
@@ -643,22 +623,16 @@ struct cam_ife_csid_hw {
 	struct completion    csid_udin_complete[CAM_IFE_CSID_UDI_MAX];
 	uint64_t                         csid_debug;
 	uint64_t                         clk_rate;
-	struct cam_isp_sensor_dimension  ipp_path_config;
-	struct cam_isp_sensor_dimension  ppp_path_config;
-	struct cam_isp_sensor_dimension  rdi_path_config[CAM_IFE_CSID_RDI_MAX];
-	uint32_t                         hbi;
-	uint32_t                         vbi;
 	bool                             sof_irq_triggered;
-	bool                             is_resetting;
 	uint32_t                         irq_debug_cnt;
 	uint32_t                         error_irq_count;
 	uint32_t                         device_enabled;
+	uint32_t                         active_path_cnt;
 	spinlock_t                       lock_state;
 	uint32_t                         binning_enable;
 	uint32_t                         binning_supported;
 	uint64_t                         prev_boot_timestamp;
 	uint64_t                         prev_qtimer_ts;
-	uint32_t                         epd_supported;
 	bool                             fatal_err_detected;
 	cam_hw_mgr_event_cb_func         event_cb;
 };

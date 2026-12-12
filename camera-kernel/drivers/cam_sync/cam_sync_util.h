@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
  */
 
 #ifndef __CAM_SYNC_UTIL_H__
@@ -83,7 +83,7 @@ void cam_sync_util_cb_dispatch(struct work_struct *cb_dispatch_work);
  *
  * @sync_obj    : Sync object that is signaled
  * @status      : Status of the signaled object
- * @evt_param   : Event paramaeter
+ * @evt_param   : Event reason code
  *
  * @return None
  */
@@ -97,7 +97,7 @@ void cam_sync_util_dispatch_signaled_cb(int32_t sync_obj,
  * @param status   : Status of the event
  * @payload        : Payload that needs to be sent to user space
  * @len            : Length of the payload
- * @evt_param      : Event Paramenter
+ * @evt_param      : Event reason code
  *
  * @return None
  */

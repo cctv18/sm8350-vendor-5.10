@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/of.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
+
 #include <media/v4l2-event.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-subdev.h>
 #include <media/cam_cpas.h>
 #include <media/cam_req_mgr.h>
-#include <dt-bindings/msm/msm-camera.h>
+
+#include <dt-bindings/msm-camera.h>
 
 #include "cam_subdev.h"
 #include "cam_cpas_hw_intf.h"
 #include "cam_cpas_soc.h"
-#include "camera_main.h"
-#include "cam_cpas_api.h"
 
 #define CAM_CPAS_DEV_NAME    "cam-cpas"
 #define CAM_CPAS_INTF_INITIALIZED() (g_cpas_intf && g_cpas_intf->probe_done)
@@ -97,22 +97,6 @@ const char *cam_cpas_axi_util_path_type_to_string(
 	case CAM_AXI_PATH_DATA_OPE_WR_REF:
 		return "OPE_WR_REF";
 
-	/* SFE Paths */
-	case CAM_AXI_PATH_DATA_SFE_NRDI:
-		return "SFE_NRDI";
-	case CAM_AXI_PATH_DATA_SFE_RDI0:
-		return "IFE_RDI0";
-	case CAM_AXI_PATH_DATA_SFE_RDI1:
-		return "IFE_RDI1";
-	case CAM_AXI_PATH_DATA_SFE_RDI2:
-		return "IFE_RDI2";
-	case CAM_AXI_PATH_DATA_SFE_RDI3:
-		return "IFE_RDI3";
-	case CAM_AXI_PATH_DATA_SFE_RDI4:
-		return "IFE_RDI4";
-	case CAM_AXI_PATH_DATA_SFE_STATS:
-		return "SFE_STATS";
-
 	/* Common Paths */
 	case CAM_AXI_PATH_DATA_ALL:
 		return "DATA_ALL";
@@ -136,13 +120,13 @@ const char *cam_cpas_axi_util_trans_type_to_string(
 }
 EXPORT_SYMBOL(cam_cpas_axi_util_trans_type_to_string);
 
-bool cam_cpas_is_feature_supported(uint32_t flag, uint32_t hw_map,
-	uint32_t *fuse_val)
+bool cam_cpas_is_feature_supported(uint32_t flag,
+	uint32_t hw_id)
 {
 	struct cam_hw_info *cpas_hw = NULL;
 	struct cam_cpas_private_soc *soc_private = NULL;
-	bool supported = true;
-	int32_t i;
+	uint32_t i;
+	bool  supported = true;
 
 	if (!CAM_CPAS_INTF_INITIALIZED()) {
 		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
@@ -158,28 +142,14 @@ bool cam_cpas_is_feature_supported(uint32_t flag, uint32_t hw_map,
 		return false;
 	}
 
-	for (i = 0; i < soc_private->num_feature_info; i++)
-		if (soc_private->feature_info[i].feature == flag)
-			break;
-
-	if (i == soc_private->num_feature_info)
-		goto end;
-
-	if (soc_private->feature_info[i].type == CAM_CPAS_FEATURE_TYPE_DISABLE
-		|| (soc_private->feature_info[i].type ==
-		CAM_CPAS_FEATURE_TYPE_ENABLE)) {
-		if ((soc_private->feature_info[i].hw_map & hw_map) == hw_map)
+	for (i = 0; i < soc_private->num_feature_entries; i++) {
+		if ((soc_private->feature_info[i].feature == flag) &&
+			(soc_private->feature_info[i].hw_id == hw_id)) {
 			supported = soc_private->feature_info[i].enable;
-	} else {
-		if (!fuse_val) {
-			CAM_ERR(CAM_CPAS,
-				"Invalid arg fuse_val");
-		} else {
-			*fuse_val = soc_private->feature_info[i].value;
+			break;
 		}
 	}
 
-end:
 	return supported;
 }
 EXPORT_SYMBOL(cam_cpas_is_feature_supported);
@@ -210,25 +180,6 @@ int cam_cpas_get_cpas_hw_version(uint32_t *hw_version)
 	return 0;
 }
 
-int cam_cpas_get_camnoc_fifo_fill_level_info(
-	uint32_t cpas_version,
-	uint32_t client_handle)
-{
-	int rc = 0;
-
-	if (!CAM_CPAS_INTF_INITIALIZED()) {
-		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return -ENODEV;
-	}
-
-	rc = cam_cpas_hw_get_camnoc_fill_level_info(cpas_version,
-		client_handle);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "Failed to dump fifo reg rc %d", rc);
-
-	return rc;
-}
-
 int cam_cpas_get_hw_info(uint32_t *camera_family,
 	struct cam_hw_version *camera_version,
 	struct cam_hw_version *cpas_version,
@@ -246,16 +197,12 @@ int cam_cpas_get_hw_info(uint32_t *camera_family,
 		return -EINVAL;
 	}
 
-	*camera_family  = g_cpas_intf->hw_caps.camera_family;
+	*camera_family = g_cpas_intf->hw_caps.camera_family;
 	*camera_version = g_cpas_intf->hw_caps.camera_version;
-	*cpas_version   = g_cpas_intf->hw_caps.cpas_version;
-	*cam_caps       = g_cpas_intf->hw_caps.camera_capability;
+	*cpas_version = g_cpas_intf->hw_caps.cpas_version;
+	*cam_caps = g_cpas_intf->hw_caps.camera_capability;
 	if (cam_fuse_info)
-		*cam_fuse_info  = g_cpas_intf->hw_caps.fuse_info;
-
-	CAM_DBG(CAM_CPAS, "Family %d, version %d.%d cam_caps %d",
-		*camera_family, camera_version->major,
-		camera_version->minor, *cam_caps);
+		*cam_fuse_info = g_cpas_intf->hw_caps.fuse_info;
 
 	return 0;
 }
@@ -495,62 +442,6 @@ void cam_cpas_log_votes(void)
 }
 EXPORT_SYMBOL(cam_cpas_log_votes);
 
-int cam_cpas_select_qos_settings(uint32_t selection_mask)
-{
-	int rc = 0;
-
-	if (!CAM_CPAS_INTF_INITIALIZED()) {
-		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return -EBADR;
-	}
-
-	if (g_cpas_intf->hw_intf->hw_ops.process_cmd) {
-		rc = g_cpas_intf->hw_intf->hw_ops.process_cmd(
-			g_cpas_intf->hw_intf->hw_priv,
-			CAM_CPAS_HW_CMD_SELECT_QOS, &selection_mask,
-			sizeof(selection_mask));
-		if (rc)
-			CAM_ERR(CAM_CPAS, "Failed in process_cmd, rc=%d", rc);
-	} else {
-		CAM_ERR(CAM_CPAS, "Invalid process_cmd ops");
-		rc = -EBADR;
-	}
-
-	return rc;
-}
-EXPORT_SYMBOL(cam_cpas_select_qos_settings);
-
-int cam_cpas_notify_event(const char *identifier_string,
-	int32_t identifier_value)
-{
-	int rc = 0;
-
-	if (!CAM_CPAS_INTF_INITIALIZED()) {
-		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return -EBADR;
-	}
-
-	if (g_cpas_intf->hw_intf->hw_ops.process_cmd) {
-		struct cam_cpas_hw_cmd_notify_event event = { 0 };
-
-		event.identifier_string = identifier_string;
-		event.identifier_value = identifier_value;
-
-		rc = g_cpas_intf->hw_intf->hw_ops.process_cmd(
-			g_cpas_intf->hw_intf->hw_priv,
-			CAM_CPAS_HW_CMD_LOG_EVENT, &event,
-			sizeof(event));
-		if (rc)
-			CAM_ERR(CAM_CPAS, "Failed in process_cmd, rc=%d", rc);
-	} else {
-		CAM_ERR(CAM_CPAS, "Invalid process_cmd ops");
-		rc = -EBADR;
-	}
-
-	return rc;
-}
-EXPORT_SYMBOL(cam_cpas_notify_event);
-
 int cam_cpas_unregister_client(uint32_t client_handle)
 {
 	int rc;
@@ -650,8 +541,7 @@ int cam_cpas_subdev_cmd(struct cam_cpas_intf *cpas_intf,
 
 		rc = cam_cpas_get_hw_info(&query.camera_family,
 			&query.camera_version, &query.cpas_version,
-			&query.reserved,
-			&query.fuse_info);
+			&query.reserved, &query.fuse_info);
 		if (rc)
 			break;
 
@@ -823,16 +713,14 @@ static int cam_cpas_subdev_register(struct platform_device *pdev)
 	return rc;
 }
 
-static int cam_cpas_dev_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_cpas_dev_probe(struct platform_device *pdev)
 {
 	struct cam_cpas_hw_caps *hw_caps;
 	struct cam_hw_intf *hw_intf;
 	int rc;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	if (g_cpas_intf) {
-		CAM_ERR(CAM_CPAS, "cpas component already binded");
+		CAM_ERR(CAM_CPAS, "cpas dev proble already done");
 		return -EALREADY;
 	}
 
@@ -851,7 +739,6 @@ static int cam_cpas_dev_component_bind(struct device *dev,
 
 	hw_intf = g_cpas_intf->hw_intf;
 	hw_caps = &g_cpas_intf->hw_caps;
-
 	if (hw_intf->hw_ops.get_hw_caps) {
 		rc = hw_intf->hw_ops.get_hw_caps(hw_intf->hw_priv,
 			hw_caps, sizeof(struct cam_cpas_hw_caps));
@@ -870,7 +757,7 @@ static int cam_cpas_dev_component_bind(struct device *dev,
 
 	g_cpas_intf->probe_done = true;
 	CAM_DBG(CAM_CPAS,
-		"Component bound successfully %d, %d.%d.%d, %d.%d.%d, 0x%x",
+		"CPAS INTF Probe success %d, %d.%d.%d, %d.%d.%d, 0x%x",
 		hw_caps->camera_family, hw_caps->camera_version.major,
 		hw_caps->camera_version.minor, hw_caps->camera_version.incr,
 		hw_caps->cpas_version.major, hw_caps->cpas_version.minor,
@@ -884,16 +771,15 @@ error_destroy_mem:
 	mutex_destroy(&g_cpas_intf->intf_lock);
 	kfree(g_cpas_intf);
 	g_cpas_intf = NULL;
-	CAM_ERR(CAM_CPAS, "CPAS component bind failed");
+	CAM_ERR(CAM_CPAS, "CPAS probe failed");
 	return rc;
 }
 
-static void cam_cpas_dev_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_cpas_dev_remove(struct platform_device *dev)
 {
 	if (!CAM_CPAS_INTF_INITIALIZED()) {
 		CAM_ERR(CAM_CPAS, "cpas intf not initialized");
-		return;
+		return -ENODEV;
 	}
 
 	mutex_lock(&g_cpas_intf->intf_lock);
@@ -904,28 +790,7 @@ static void cam_cpas_dev_component_unbind(struct device *dev,
 	mutex_destroy(&g_cpas_intf->intf_lock);
 	kfree(g_cpas_intf);
 	g_cpas_intf = NULL;
-}
 
-const static struct component_ops cam_cpas_dev_component_ops = {
-	.bind = cam_cpas_dev_component_bind,
-	.unbind = cam_cpas_dev_component_unbind,
-};
-
-static int cam_cpas_dev_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_CPAS, "Adding CPAS INTF component");
-	rc = component_add(&pdev->dev, &cam_cpas_dev_component_ops);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-
-static int cam_cpas_dev_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_cpas_dev_component_ops);
 	return 0;
 }
 
@@ -934,7 +799,7 @@ static const struct of_device_id cam_cpas_dt_match[] = {
 	{}
 };
 
-struct platform_driver cam_cpas_driver = {
+static struct platform_driver cam_cpas_driver = {
 	.probe = cam_cpas_dev_probe,
 	.remove = cam_cpas_dev_remove,
 	.driver = {

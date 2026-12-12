@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include "cam_csiphy_dev.h"
@@ -8,10 +8,6 @@
 #include "cam_csiphy_soc.h"
 #include "cam_csiphy_core.h"
 #include <media/cam_sensor.h>
-#include <dt-bindings/msm/msm-camera.h>
-#include "camera_main.h"
-
-static struct dentry *root_dentry;
 
 static void cam_csiphy_subdev_handle_message(
 		struct v4l2_subdev *sd,
@@ -32,51 +28,6 @@ static void cam_csiphy_subdev_handle_message(
 	}
 }
 
-static int cam_csiphy_debug_register(struct csiphy_device *csiphy_dev)
-{
-	int rc = 0;
-	struct dentry *dbgfileptr = NULL;
-	char debugfs_name[25];
-
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "null CSIPHY dev ptr");
-		return -EINVAL;
-	}
-
-	if (!root_dentry) {
-		dbgfileptr = debugfs_create_dir("camera_csiphy", NULL);
-		if (!dbgfileptr) {
-			CAM_ERR(CAM_CSIPHY,
-				"Debugfs could not create directory!");
-			rc = -ENOENT;
-			goto end;
-		}
-		/* Store parent inode for cleanup in caller */
-		root_dentry = dbgfileptr;
-	}
-
-	snprintf(debugfs_name, 25, "%s%d%s", "csiphy",
-		csiphy_dev->soc_info.index,
-		"_en_irq_dump");
-	dbgfileptr = debugfs_create_bool(debugfs_name, 0644,
-		root_dentry, &csiphy_dev->enable_irq_dump);
-
-	if (IS_ERR(dbgfileptr)) {
-		if (PTR_ERR(dbgfileptr) == -ENODEV)
-			CAM_WARN(CAM_CSIPHY, "DebugFS not enabled in kernel!");
-		else
-			rc = PTR_ERR(dbgfileptr);
-	}
-end:
-	return rc;
-}
-
-static void cam_csiphy_debug_unregister(void)
-{
-	debugfs_remove_recursive(root_dentry);
-	root_dentry = NULL;
-}
-
 static long cam_csiphy_subdev_ioctl(struct v4l2_subdev *sd,
 	unsigned int cmd, void *arg)
 {
@@ -86,13 +37,13 @@ static long cam_csiphy_subdev_ioctl(struct v4l2_subdev *sd,
 	switch (cmd) {
 	case VIDIOC_CAM_CONTROL:
 		rc = cam_csiphy_core_cfg(csiphy_dev, arg);
-		if (rc)
-			CAM_ERR(CAM_CSIPHY,
-				"Failed in configuring the device: %d", rc);
+		if (rc != 0) {
+			CAM_ERR(CAM_CSIPHY, "in configuring the device");
+			return rc;
+		}
 		break;
 	default:
 		CAM_ERR(CAM_CSIPHY, "Wrong ioctl : %d", cmd);
-		rc = -ENOIOCTLCMD;
 		break;
 	}
 
@@ -137,14 +88,10 @@ static long cam_csiphy_subdev_compat_ioctl(struct v4l2_subdev *sd,
 	switch (cmd) {
 	case VIDIOC_CAM_CONTROL:
 		rc = cam_csiphy_subdev_ioctl(sd, cmd, &cmd_data);
-		if (rc)
-			CAM_ERR(CAM_CSIPHY,
-				"Failed in subdev_ioctl: %d", rc);
 		break;
 	default:
 		CAM_ERR(CAM_CSIPHY, "Invalid compat ioctl cmd: %d", cmd);
-		rc = -ENOIOCTLCMD;
-		break;
+		rc = -EINVAL;
 	}
 
 	if (!rc) {
@@ -176,14 +123,11 @@ static const struct v4l2_subdev_internal_ops csiphy_subdev_intern_ops = {
 	.close = cam_csiphy_subdev_close,
 };
 
-static int cam_csiphy_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int32_t cam_csiphy_platform_probe(struct platform_device *pdev)
 {
 	struct cam_cpas_register_params cpas_parms;
 	struct csiphy_device *new_csiphy_dev;
-	int32_t               rc = 0;
-	struct platform_device *pdev = to_platform_device(dev);
-	int i;
+	int32_t              rc = 0;
 
 	new_csiphy_dev = devm_kzalloc(&pdev->dev,
 		sizeof(struct csiphy_device), GFP_KERNEL);
@@ -208,15 +152,6 @@ static int cam_csiphy_component_bind(struct device *dev,
 	rc = cam_csiphy_parse_dt_info(pdev, new_csiphy_dev);
 	if (rc < 0) {
 		CAM_ERR(CAM_CSIPHY, "DT parsing failed: %d", rc);
-		goto csiphy_no_resource;
-	}
-	/* validate PHY FUSE only for CSIPHY4 */
-	if ((new_csiphy_dev->soc_info.index == 4) &&
-		!cam_cpas_is_feature_supported(
-			CAM_CPAS_CSIPHY_FUSE,
-			(1 << new_csiphy_dev->soc_info.index), NULL)) {
-		CAM_ERR(CAM_CSIPHY, "PHY%d is not supported: %d",
-			new_csiphy_dev->soc_info.index);
 		goto csiphy_no_resource;
 	}
 
@@ -245,23 +180,18 @@ static int cam_csiphy_component_bind(struct device *dev,
 
 	platform_set_drvdata(pdev, &(new_csiphy_dev->v4l2_dev_str.sd));
 
-	for (i = 0; i < CSIPHY_MAX_INSTANCES_PER_PHY; i++) {
-		new_csiphy_dev->csiphy_info[i].hdl_data.device_hdl = -1;
-		new_csiphy_dev->csiphy_info[i].hdl_data.session_hdl = -1;
-		new_csiphy_dev->csiphy_info[i].csiphy_3phase = -1;
-		new_csiphy_dev->csiphy_info[i].data_rate = 0;
-		new_csiphy_dev->csiphy_info[i].settle_time = 0;
-		new_csiphy_dev->csiphy_info[i].lane_cnt = 0;
-		new_csiphy_dev->csiphy_info[i].lane_assign = 0;
-		new_csiphy_dev->csiphy_info[i].lane_enable = 0;
-	}
-
-	new_csiphy_dev->ops.get_dev_info = NULL;
-	new_csiphy_dev->ops.link_setup = NULL;
-	new_csiphy_dev->ops.apply_req = NULL;
+	new_csiphy_dev->bridge_intf.device_hdl[0] = -1;
+	new_csiphy_dev->bridge_intf.device_hdl[1] = -1;
+	new_csiphy_dev->bridge_intf.ops.get_dev_info =
+		NULL;
+	new_csiphy_dev->bridge_intf.ops.link_setup =
+		NULL;
+	new_csiphy_dev->bridge_intf.ops.apply_req =
+		NULL;
 
 	new_csiphy_dev->acquire_count = 0;
 	new_csiphy_dev->start_dev_count = 0;
+	new_csiphy_dev->is_acquired_dev_combo_mode = 0;
 
 	cpas_parms.cam_cpas_client_cb = NULL;
 	cpas_parms.cell_index = new_csiphy_dev->soc_info.index;
@@ -269,23 +199,14 @@ static int cam_csiphy_component_bind(struct device *dev,
 	cpas_parms.userdata = new_csiphy_dev;
 
 	strlcpy(cpas_parms.identifier, "csiphy", CAM_HW_IDENTIFIER_LENGTH);
-
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {
 		CAM_ERR(CAM_CSIPHY, "CPAS registration failed rc: %d", rc);
 		goto csiphy_unregister_subdev;
 	}
-
 	CAM_DBG(CAM_CSIPHY, "CPAS registration successful handle=%d",
 		cpas_parms.client_handle);
 	new_csiphy_dev->cpas_handle = cpas_parms.client_handle;
-
-	cam_csiphy_register_baseaddress(new_csiphy_dev);
-
-	CAM_DBG(CAM_CSIPHY, "%s component bound successfully",
-		pdev->name);
-
-	cam_csiphy_debug_register(new_csiphy_dev);
 
 	return rc;
 
@@ -298,16 +219,15 @@ csiphy_no_resource:
 	return rc;
 }
 
-static void cam_csiphy_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+
+static int32_t cam_csiphy_device_remove(struct platform_device *pdev)
 {
-	struct platform_device *pdev = to_platform_device(dev);
+	struct v4l2_subdev *subdev =
+		platform_get_drvdata(pdev);
+	struct csiphy_device *csiphy_dev =
+		v4l2_get_subdevdata(subdev);
 
-	struct v4l2_subdev *subdev = platform_get_drvdata(pdev);
-	struct csiphy_device *csiphy_dev = v4l2_get_subdevdata(subdev);
-
-	cam_csiphy_debug_unregister();
-	CAM_INFO(CAM_CSIPHY, "Unbind CSIPHY component");
+	CAM_INFO(CAM_CSIPHY, "device remove invoked");
 	cam_cpas_unregister_client(csiphy_dev->cpas_handle);
 	cam_csiphy_soc_release(csiphy_dev);
 	mutex_lock(&csiphy_dev->mutex);
@@ -319,29 +239,7 @@ static void cam_csiphy_component_unbind(struct device *dev,
 	platform_set_drvdata(pdev, NULL);
 	v4l2_set_subdevdata(&(csiphy_dev->v4l2_dev_str.sd), NULL);
 	devm_kfree(&pdev->dev, csiphy_dev);
-}
 
-const static struct component_ops cam_csiphy_component_ops = {
-	.bind = cam_csiphy_component_bind,
-	.unbind = cam_csiphy_component_unbind,
-};
-
-static int32_t cam_csiphy_platform_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_CSIPHY, "Adding CSIPHY component");
-	rc = component_add(&pdev->dev, &cam_csiphy_component_ops);
-	if (rc)
-		CAM_ERR(CAM_CSIPHY, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-
-
-static int32_t cam_csiphy_device_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_csiphy_component_ops);
 	return 0;
 }
 
@@ -352,7 +250,7 @@ static const struct of_device_id cam_csiphy_dt_match[] = {
 
 MODULE_DEVICE_TABLE(of, cam_csiphy_dt_match);
 
-struct platform_driver csiphy_driver = {
+static struct platform_driver csiphy_driver = {
 	.probe = cam_csiphy_platform_probe,
 	.remove = cam_csiphy_device_remove,
 	.driver = {

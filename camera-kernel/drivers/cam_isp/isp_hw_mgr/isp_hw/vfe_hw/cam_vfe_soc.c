@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -36,7 +36,7 @@ static bool cam_vfe_cpas_cb(uint32_t client_handle, void *userdata,
 
 static int cam_vfe_get_dt_properties(struct cam_hw_soc_info *soc_info)
 {
-	int rc = 0, num_ubwc_cfg = 0, i = 0, num_pid = 0;
+	int rc = 0, num_ubwc_cfg = 0, i = 0;
 	struct device_node *of_node = NULL;
 	struct platform_device *pdev = NULL;
 	struct cam_vfe_soc_private *vfe_soc_private;
@@ -55,51 +55,47 @@ static int cam_vfe_get_dt_properties(struct cam_hw_soc_info *soc_info)
 	if (strnstr(soc_info->compatible, "lite",
 		strlen(soc_info->compatible)) != NULL) {
 		vfe_soc_private->is_ife_lite = true;
-		goto pid;
-	}
-
-	if (!of_property_read_bool(of_node, "ubwc-static-cfg")) {
-		CAM_DBG(CAM_ISP, "ubwc-static-cfg not supported");
-		goto pid;
-	}
-
-	num_ubwc_cfg = of_property_count_u32_elems(of_node,
-		"ubwc-static-cfg");
-
-	if (num_ubwc_cfg < 0 || num_ubwc_cfg > UBWC_STATIC_CONFIG_MAX) {
-		CAM_ERR(CAM_ISP, "wrong num_ubwc_cfg: %d",
-			num_ubwc_cfg);
-		rc = num_ubwc_cfg;
-		goto pid;
-	}
-
-	for (i = 0; i < num_ubwc_cfg; i++) {
-		rc = of_property_read_u32_index(of_node,
-			"ubwc-static-cfg", i,
-			&vfe_soc_private->ubwc_static_ctrl[i]);
-		if (rc < 0) {
-			CAM_ERR(CAM_ISP,
-				"unable to read ubwc static config");
-		}
-	}
-pid:
-	/* set some default values */
-	vfe_soc_private->num_pid = 0;
-
-	num_pid = of_property_count_u32_elems(pdev->dev.of_node, "cam_hw_pid");
-	CAM_DBG(CAM_CPAS, "vfe:%d pid count %d", soc_info->index, num_pid);
-
-	if (num_pid <= 0  || num_pid > CAM_ISP_HW_MAX_PID_VAL)
 		goto end;
+	}
 
-	for (i = 0; i < num_pid; i++)
-		of_property_read_u32_index(pdev->dev.of_node, "cam_hw_pid", i,
-		&vfe_soc_private->pid[i]);
+	switch (soc_info->hw_version) {
+	case CAM_CPAS_TITAN_480_V100:
+	case CAM_CPAS_TITAN_580_V100:
+		if (!of_property_read_bool(of_node, "ubwc-static-cfg")) {
+			CAM_DBG(CAM_ISP, "ubwc-static-cfg not supported");
+			break;
+		}
 
-	vfe_soc_private->num_pid = num_pid;
+		num_ubwc_cfg = of_property_count_u32_elems(of_node,
+			"ubwc-static-cfg");
+
+		if (num_ubwc_cfg < 0 || num_ubwc_cfg > UBWC_STATIC_CONFIG_MAX) {
+			CAM_ERR(CAM_ISP, "wrong num_ubwc_cfg: %d",
+				num_ubwc_cfg);
+			rc = num_ubwc_cfg;
+			goto end;
+		}
+
+		for (i = 0; i < num_ubwc_cfg; i++) {
+			rc = of_property_read_u32_index(of_node,
+				"ubwc-static-cfg", i,
+				&vfe_soc_private->ubwc_static_ctrl[i]);
+			if (rc < 0) {
+				CAM_ERR(CAM_ISP,
+					"unable to read ubwc static config");
+				break;
+			}
+		}
+		CAM_DBG(CAM_ISP,
+			"vfe:%d ubwc_static_ctrl[0]:0x%X [1]:0x%X num:%d",
+			soc_info->index, vfe_soc_private->ubwc_static_ctrl[0],
+			vfe_soc_private->ubwc_static_ctrl[1], num_ubwc_cfg);
+		break;
+	default:
+		break;
+	}
 
 end:
-
 	return rc;
 }
 
@@ -162,7 +158,7 @@ int cam_vfe_init_soc_resources(struct cam_hw_soc_info *soc_info,
 		CAM_VFE_DSP_CLK_NAME, &soc_private->dsp_clk,
 		&soc_private->dsp_clk_index, &soc_private->dsp_clk_rate);
 	if (rc)
-		CAM_DBG(CAM_ISP, "Option clk get failed with rc %d", rc);
+		CAM_WARN(CAM_ISP, "Option clk get failed with rc %d", rc);
 
 	rc = cam_vfe_request_platform_resource(soc_info, vfe_irq_handler,
 		irq_data);
@@ -221,12 +217,11 @@ int cam_vfe_deinit_soc_resources(struct cam_hw_soc_info *soc_info)
 		CAM_ERR(CAM_ISP,
 			"Error! Release platform resources failed rc=%d", rc);
 
-	if (soc_private->dsp_clk_index != -1) {
-		rc = cam_soc_util_clk_put(&soc_private->dsp_clk);
-		if (rc < 0)
-			CAM_ERR(CAM_ISP,
-				"Error Put dsp clk failed rc=%d", rc);
-	}
+	rc = cam_soc_util_clk_put(&soc_private->dsp_clk);
+	if (rc < 0)
+		CAM_ERR(CAM_ISP,
+			"Error Put dsp clk failed rc=%d", rc);
+
 	kfree(soc_private);
 
 	return rc;
@@ -294,26 +289,18 @@ int cam_vfe_soc_enable_clk(struct cam_hw_soc_info *soc_info,
 	if (!soc_info) {
 		CAM_ERR(CAM_ISP, "Error Invalid params");
 		rc = -EINVAL;
-		goto end;
+		return rc;
 	}
 	soc_private = soc_info->soc_private;
 
-	if (!strcmp(clk_name, CAM_VFE_DSP_CLK_NAME)) {
-		if (soc_private->dsp_clk_index == -1) {
-			CAM_ERR(CAM_ISP,
-			"DSP clock not supported for vfe: %d", soc_info->index);
-			rc = -EPERM;
-			goto end;
-		}
-
+	if (strcmp(clk_name, CAM_VFE_DSP_CLK_NAME) == 0) {
 		rc = cam_soc_util_clk_enable(soc_private->dsp_clk,
-			CAM_VFE_DSP_CLK_NAME, soc_private->dsp_clk_rate, NULL);
+			CAM_VFE_DSP_CLK_NAME, soc_private->dsp_clk_rate);
 		if (rc)
 			CAM_ERR(CAM_ISP,
 			"Error enable dsp clk failed rc=%d", rc);
 	}
 
-end:
 	return rc;
 }
 
@@ -326,26 +313,18 @@ int cam_vfe_soc_disable_clk(struct cam_hw_soc_info *soc_info,
 	if (!soc_info) {
 		CAM_ERR(CAM_ISP, "Error Invalid params");
 		rc = -EINVAL;
-		goto end;
+		return rc;
 	}
 	soc_private = soc_info->soc_private;
 
-	if (!strcmp(clk_name, CAM_VFE_DSP_CLK_NAME)) {
-		if (soc_private->dsp_clk_index == -1) {
-			CAM_ERR(CAM_ISP,
-			"DSP clock not supported for vfe: %d", soc_info->index);
-			rc = -EPERM;
-			goto end;
-		}
-
+	if (strcmp(clk_name, CAM_VFE_DSP_CLK_NAME) == 0) {
 		rc = cam_soc_util_clk_disable(soc_private->dsp_clk,
 			CAM_VFE_DSP_CLK_NAME);
 		if (rc)
 			CAM_ERR(CAM_ISP,
-			"Error disable dsp clk failed rc=%d", rc);
+			"Error enable dsp clk failed rc=%d", rc);
 	}
 
-end:
 	return rc;
 }
 

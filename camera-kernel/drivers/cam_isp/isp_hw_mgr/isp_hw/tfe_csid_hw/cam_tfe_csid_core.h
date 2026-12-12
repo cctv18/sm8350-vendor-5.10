@@ -185,6 +185,7 @@ struct cam_tfe_csid_csi2_rx_reg_offset {
 	uint32_t csid_csi2_rx_total_crc_err_addr;
 
 	/*configurations */
+	uint32_t phy_sel_base;
 	uint32_t csi2_rst_srb_all;
 	uint32_t csi2_rst_done_shift_val;
 	uint32_t csi2_irq_mask_all;
@@ -201,7 +202,6 @@ struct cam_tfe_csid_csi2_rx_reg_offset {
 	uint32_t csi2_rx_phy_num_mask;
 	uint32_t csi2_rx_long_pkt_hdr_rst_stb_shift;
 	uint32_t csi2_rx_short_pkt_hdr_rst_stb_shift;
-	uint32_t csi2_rx_cphy_pkt_hdr_rst_stb_shift;
 };
 
 struct cam_tfe_csid_common_reg_offset {
@@ -251,7 +251,7 @@ struct cam_tfe_csid_common_reg_offset {
  * @cmn_reg:  csid common registers info
  * @ipp_reg:  ipp register offset information
  * @ppp_reg:  ppp register offset information
- * @rdi_reg:  rdi register offset information
+ * @rdi_reg:  rdi register offser information
  *
  */
 struct cam_tfe_csid_reg_offset {
@@ -332,12 +332,7 @@ struct cam_tfe_csid_cid_data {
  * @sensor_fps      Sensor fps
  * @sensor_hbi      Sensor horizontal blanking interval
  * @sensor_vbi      Sensor vertical blanking interval
- * @usage_type:     dual or single tfe information
- * @init_frame_drop init frame drop value. In dual ife case rdi need to drop one
- *                  more frame than pix.
- * @res_sof_cnt     path resource sof count value. it used for initial
- *                  frame drop
-
+ *
  */
 struct cam_tfe_csid_path_cfg {
 	uint32_t                        vc;
@@ -360,9 +355,6 @@ struct cam_tfe_csid_path_cfg {
 	uint32_t                        sensor_fps;
 	uint32_t                        sensor_hbi;
 	uint32_t                        sensor_vbi;
-	uint32_t                        usage_type;
-	uint32_t                        init_frame_drop;
-	uint32_t                        res_sof_cnt;
 };
 
 /**
@@ -415,11 +407,11 @@ struct cam_csid_evt_payload {
  * @fatal_err_detected        flag to indicate fatal errror is reported
  * @event_cb:                 Callback function to hw mgr in case of hw events
  * @event_cb_priv:            Context data
+ * @prev_boot_timestamp       previous frame bootime stamp
+ * @prev_qtimer_ts            previous frame qtimer csid timestamp
  * @ppi_hw_intf               interface to ppi hardware
  * @ppi_enabled               flag to specify if the hardware has ppi bridge
  *                            or not
- * @prev_boot_timestamp       previous frame bootime stamp
- * @prev_qtimer_ts            previous frame qtimer csid timestamp
  *
  */
 struct cam_tfe_csid_hw {
@@ -450,10 +442,10 @@ struct cam_tfe_csid_hw {
 	bool                                fatal_err_detected;
 	cam_hw_mgr_event_cb_func            event_cb;
 	void                               *event_cb_priv;
-	struct cam_hw_intf                 *ppi_hw_intf[CAM_CSID_PPI_HW_MAX];
-	bool                                ppi_enable;
 	uint64_t                            prev_boot_timestamp;
 	uint64_t                            prev_qtimer_ts;
+	struct cam_hw_intf                 *ppi_hw_intf[CAM_CSID_PPI_HW_MAX];
+	bool                                ppi_enable;
 };
 
 int cam_tfe_csid_hw_probe_init(struct cam_hw_intf  *csid_hw_intf,

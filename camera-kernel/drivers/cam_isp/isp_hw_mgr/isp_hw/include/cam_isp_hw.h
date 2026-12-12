@@ -12,12 +12,9 @@
 #include "cam_soc_util.h"
 #include "cam_irq_controller.h"
 #include "cam_hw_intf.h"
-#include "cam_cdm_intf_api.h"
 
 /* Maximum length of tag while dumping */
 #define CAM_ISP_HW_DUMP_TAG_MAX_LEN 32
-/* Max isp hw pid values number */
-#define CAM_ISP_HW_MAX_PID_VAL      4
 /*
  * struct cam_isp_timestamp:
  *
@@ -26,8 +23,8 @@
  * @ticks:              Qtimer ticks
  */
 struct cam_isp_timestamp {
-	struct timeval          mono_time;
-	struct timeval          vt_time;
+	struct timespec64       mono_time;
+	struct timespec64       vt_time;
 	uint64_t                ticks;
 };
 
@@ -50,7 +47,6 @@ enum cam_isp_hw_type {
 	CAM_ISP_HW_TYPE_TFE,
 	CAM_ISP_HW_TYPE_TFE_CSID,
 	CAM_ISP_HW_TYPE_TPG,
-	CAM_ISP_HW_TYPE_SFE,
 	CAM_ISP_HW_TYPE_MAX,
 };
 
@@ -81,14 +77,11 @@ enum cam_isp_resource_type {
 	CAM_ISP_RESOURCE_CID,
 	CAM_ISP_RESOURCE_PIX_PATH,
 	CAM_ISP_RESOURCE_VFE_IN,
-	CAM_ISP_RESOURCE_VFE_BUS_RD,
 	CAM_ISP_RESOURCE_VFE_OUT,
+	CAM_ISP_RESOURCE_VFE_BUS_RD,
 	CAM_ISP_RESOURCE_TPG,
 	CAM_ISP_RESOURCE_TFE_IN,
 	CAM_ISP_RESOURCE_TFE_OUT,
-	CAM_ISP_RESOURCE_SFE_IN,
-	CAM_ISP_RESOURCE_SFE_RD,
-	CAM_ISP_RESOURCE_SFE_OUT,
 	CAM_ISP_RESOURCE_MAX,
 };
 
@@ -108,10 +101,8 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_STOP_BUS_ERR_IRQ,
 	CAM_ISP_HW_CMD_GET_REG_DUMP,
 	CAM_ISP_HW_CMD_UBWC_UPDATE,
-	CAM_ISP_HW_CMD_DUMP_BUS_INFO,
 	CAM_ISP_HW_CMD_SOF_IRQ_DEBUG,
 	CAM_ISP_HW_CMD_SET_CAMIF_DEBUG,
-	CAM_ISP_HW_CMD_CAMIF_DATA,
 	CAM_ISP_HW_CMD_CSID_CLOCK_UPDATE,
 	CAM_ISP_HW_CMD_FE_UPDATE_IN_RD,
 	CAM_ISP_HW_CMD_FE_UPDATE_BUS_RD,
@@ -119,25 +110,13 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_CORE_CONFIG,
 	CAM_ISP_HW_CMD_WM_CONFIG_UPDATE,
 	CAM_ISP_HW_CMD_CSID_QCFA_SUPPORTED,
-	CAM_ISP_HW_CMD_ADD_WAIT,
-	CAM_ISP_HW_CMD_ADD_WAIT_TRIGGER,
 	CAM_ISP_HW_CMD_QUERY_REGSPACE_DATA,
 	CAM_ISP_HW_CMD_TPG_PHY_CLOCK_UPDATE,
 	CAM_ISP_HW_CMD_GET_IRQ_REGISTER_DUMP,
 	CAM_ISP_HW_CMD_DUMP_HW,
-	CAM_ISP_HW_CMD_FE_TRIGGER_CMD,
-	CAM_ISP_HW_CMD_UNMASK_BUS_WR_IRQ,
-	CAM_ISP_HW_CMD_IS_CONSUMED_ADDR_SUPPORT,
-	CAM_ISP_HW_CMD_GET_RES_FOR_MID,
+	CAM_ISP_HW_CMD_TPG_SET_PATTERN,
 	CAM_ISP_HW_CMD_BLANKING_UPDATE,
-	CAM_ISP_HW_CMD_CSID_CLOCK_DUMP,
 	CAM_ISP_HW_CMD_TPG_CORE_CFG_CMD,
-	CAM_ISP_HW_CMD_CSID_CHANGE_HALT_MODE,
-	CAM_ISP_HW_CMD_SET_SFE_DEBUG_CFG,
-	CAM_ISP_HW_CMD_QUERY_BUS_CAP,
-	CAM_ISP_HW_CMD_GET_CLOCK_RATE,
-	CAM_ISP_HW_CMD_DYNAMIC_CLOCK_UPDATE,
-	CAM_ISP_HW_DUMP_HW_SRC_CLK_RATE,
 	CAM_ISP_HW_CMD_MAX,
 };
 
@@ -195,15 +174,14 @@ struct cam_isp_resource_node {
 /*
  * struct cam_isp_blanking_config:
  *
- * @Brief:          Structure to pass blanking details
- * @hbi:            HBI Value
- * @vbi:            VBI Value
- * node_res:        Pointer to Resource Node object
+ * @hbi:        horizontal blanking interval
+ * @vbi:        vertical blanking interval
+ * @node_res:   resource node to be updated
  */
 struct cam_isp_blanking_config {
-	uint32_t                           hbi;
-	uint32_t                           vbi;
-	struct cam_isp_resource_node       *node_res;
+	uint32_t                         hbi;
+	uint32_t                         vbi;
+	struct cam_isp_resource_node    *node_res;
 };
 
 /*
@@ -215,15 +193,16 @@ struct cam_isp_blanking_config {
  * @res_id:         Unique resource ID
  * @hw_idx:         IFE hw index
  * @err_type:       Error type if any
- * @reg_val:        Any critical register value captured during irq handling
- * @evt_param       Specific info about frame
+ * @th_reg_val:     Any critical register value captured during th
+ * @evt_param:      Event specific parameter
+ *
  */
 struct cam_isp_hw_event_info {
 	enum cam_isp_resource_type     res_type;
 	uint32_t                       res_id;
 	uint32_t                       hw_idx;
 	uint32_t                       err_type;
-	uint32_t                       reg_val;
+	uint32_t                       th_reg_val;
 	uint32_t                       evt_param;
 };
 
@@ -246,47 +225,17 @@ struct cam_isp_hw_cmd_buf_update {
 /*
  * struct cam_isp_hw_get_wm_update:
  *
- * @Brief:             Get cmd buffer for WM updates.
+ * @Brief:         Get cmd buffer for WM updates.
  *
- * @ image_buf:        image buffer address array
- * @ image_buf_offset: image buffer address offset array
- * @ num_buf:          Number of buffers in the image_buf array
- * @ frame_header:     frame header iova
- * @ fh_enabled:       flag to indicate if this WM enables frame header
- * @ local_id:         local id for the wm
- * @ width:            width of scratch buffer
- * @ height:           height of scratch buffer
- * @ stride:           stride of scratch buffer
- * @ slice_height:     slice height of scratch buffer
- * @ io_cfg:           IO buffer config information sent from UMD
+ * @ image_buf:    image buffer address array
+ * @ num_buf:      Number of buffers in the image_buf array
+ * @ io_cfg:       IO buffer config information sent from UMD
  *
  */
 struct cam_isp_hw_get_wm_update {
 	dma_addr_t                     *image_buf;
-	uint32_t                        image_buf_offset[CAM_PACKET_MAX_PLANES];
 	uint32_t                        num_buf;
-	uint64_t                        frame_header;
-	bool                            fh_enabled;
-	uint32_t                        local_id;
-	uint32_t                        width;
-	uint32_t                        height;
-	uint32_t                        stride;
-	uint32_t                        slice_height;
 	struct cam_buf_io_cfg          *io_cfg;
-};
-
-/*
- * struct cam_isp_hw_get_res_for_mid:
- *
- * @Brief:           Get the out resource id for given mid
- *
- * @mid:             Mid number of hw outport numb
- * @out_res_id:      Out resource id
- *
- */
-struct cam_isp_hw_get_res_for_mid {
-	uint32_t                       mid;
-	uint32_t                       out_res_id;
 };
 
 /*
@@ -294,25 +243,20 @@ struct cam_isp_hw_get_res_for_mid {
  *
  * @Brief:         Get cmd buffer update for different CMD types
  *
- * @res:             Resource node
- * @cmd_type:        Command type for which to get update
- * @cdm_id:          CDM id
- * @cmd:             Command buffer information
- * @use_scratch_cfg: To indicate if it's scratch buffer config
+ * @res:           Resource node
+ * @cmd_type:      Command type for which to get update
+ * @cmd:           Command buffer information
  *
  */
 struct cam_isp_hw_get_cmd_update {
 	struct cam_isp_resource_node     *res;
 	enum cam_isp_hw_cmd_type          cmd_type;
-	enum cam_cdm_id                   cdm_id;
 	struct cam_isp_hw_cmd_buf_update  cmd;
-	bool                              use_scratch_cfg;
 	union {
 		void                                 *data;
 		struct cam_isp_hw_get_wm_update      *wm_update;
 		struct cam_isp_hw_get_wm_update      *rm_update;
 	};
-	bool trigger_cdm_en;
 };
 
 /*
@@ -366,35 +310,6 @@ struct cam_isp_hw_dump_header {
 	uint8_t   tag[CAM_ISP_HW_DUMP_TAG_MAX_LEN];
 	uint64_t  size;
 	uint32_t  word_size;
-};
-
-/**
- * struct cam_isp_hw_intf_data - ISP hw intf data
- *
- * @Brief:        isp hw intf pointer and pid list data
- *
- * @isp_hw_intf:      Isp hw intf pointer
- * @num_hw_pid:       Number of pids for this hw
- * @isp_hw_pid:       Isp hw pid values
- *
- */
-struct cam_isp_hw_intf_data {
-	struct cam_hw_intf     *hw_intf;
-	uint32_t                num_hw_pid;
-	uint32_t                hw_pid[CAM_ISP_HW_MAX_PID_VAL];
-};
-/**
- * struct cam_isp_hw_bus_cap:
- *
- * @Brief:         ISP hw bus capabilities
- *
- * @support_consumed_addr:   Indicate whether HW has last consumed addr reg
- * @max_vfe_out_res_type:    Maximum value of out resource type supported by hw
- *
- */
-struct cam_isp_hw_bus_cap {
-	bool                    support_consumed_addr;
-	uint32_t                max_vfe_out_res_type;
 };
 
 #endif /* _CAM_ISP_HW_H_ */

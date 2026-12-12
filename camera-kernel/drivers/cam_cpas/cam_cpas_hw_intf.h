@@ -15,12 +15,12 @@
 
 /* Number of times to retry while polling */
 #define CAM_CPAS_POLL_RETRY_CNT 5
+/* Number of times to retry while polling camnoc qchannel status */
+#define CAM_CPAS_POLL_QH_RETRY_CNT 50
 /* Minimum usecs to sleep while polling */
 #define CAM_CPAS_POLL_MIN_USECS 200
 /* Maximum usecs to sleep while polling */
 #define CAM_CPAS_POLL_MAX_USECS 250
-/* Number of times to retry while polling */
-#define CAM_CPAS_POLL_QH_RETRY_CNT 50
 
 /**
  * enum cam_cpas_hw_type - Enum for CPAS HW type
@@ -41,8 +41,6 @@ enum cam_cpas_hw_cmd_process {
 	CAM_CPAS_HW_CMD_AHB_VOTE,
 	CAM_CPAS_HW_CMD_AXI_VOTE,
 	CAM_CPAS_HW_CMD_LOG_VOTE,
-	CAM_CPAS_HW_CMD_SELECT_QOS,
-	CAM_CPAS_HW_CMD_LOG_EVENT,
 	CAM_CPAS_HW_CMD_INVALID,
 };
 
@@ -108,18 +106,6 @@ struct cam_cpas_hw_cmd_start {
  */
 struct cam_cpas_hw_cmd_stop {
 	uint32_t client_handle;
-};
-
-/**
- * struct cam_cpas_hw_cmd_notify_event : CPAS cmd struct for notify event
- *
- * @identifier_string: Identifier string passed by caller
- * @identifier_value: Identifier value passed by caller
- *
- */
-struct cam_cpas_hw_cmd_notify_event {
-	const char *identifier_string;
-	int32_t identifier_value;
 };
 
 /**

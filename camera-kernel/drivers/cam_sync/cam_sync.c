@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/init.h>
@@ -9,16 +9,15 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/debugfs.h>
-#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-#include <synx_api.h>
-#endif
-
 #include "cam_sync_util.h"
 #include "cam_debug_util.h"
 #include "cam_common_util.h"
-#include "camera_main.h"
+#include "cam_compat.h"
 #include "cam_req_mgr_workq.h"
 
+#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
+#include <synx_api.h>
+#endif
 struct sync_device *sync_dev;
 
 /*
@@ -477,6 +476,7 @@ static int cam_sync_handle_create(struct cam_private_ioctl_arg *k_ioctl)
 		u64_to_user_ptr(k_ioctl->ioctl_ptr),
 		k_ioctl->size))
 		return -EFAULT;
+	sync_create.name[SYNC_DEBUG_NAME_LEN] = '\0';
 
 	result = cam_sync_create(&sync_create.sync_obj,
 		sync_create.name);
@@ -927,7 +927,6 @@ static void cam_sync_event_queue_notify_error(const struct v4l2_event *old,
 			old->id, ev_header->sync_obj, ev_header->status,
 			ev_header->evt_param[0], ev_header->evt_param[1],
 			ev_header->evt_param[2], ev_header->evt_param[3]);
-
 	} else {
 		struct cam_sync_ev_header *ev_header;
 
@@ -946,13 +945,13 @@ int cam_sync_subscribe_event(struct v4l2_fh *fh,
 		const struct v4l2_event_subscription *sub)
 {
 	if (!((sub->type == CAM_SYNC_V4L_EVENT) ||
-	(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
+		(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
 		CAM_ERR(CAM_SYNC, "Non supported event type 0x%x", sub->type);
 		return -EINVAL;
 	}
 
 	sync_dev->version = sub->type;
-	CAM_DBG(CAM_SYNC, "Sync event verion type 0x%x", sync_dev->version);
+	CAM_DBG(CAM_SYNC, "Sync event version type 0x%x", sync_dev->version);
 	return v4l2_event_subscribe(fh, sub, CAM_SYNC_MAX_V4L2_EVENTS,
 		&cam_sync_v4l2_ops);
 }
@@ -961,7 +960,7 @@ int cam_sync_unsubscribe_event(struct v4l2_fh *fh,
 		const struct v4l2_event_subscription *sub)
 {
 	if (!((sub->type == CAM_SYNC_V4L_EVENT) ||
-	(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
+		(sub->type == CAM_SYNC_V4L_EVENT_V2))) {
 		CAM_ERR(CAM_SYNC, "Non supported event type 0x%x", sub->type);
 		return -EINVAL;
 	}
@@ -986,7 +985,7 @@ static struct v4l2_file_operations cam_sync_v4l2_fops = {
 #endif
 };
 
-#if IS_REACHABLE(CONFIG_MEDIA_CONTROLLER)
+#if defined(CONFIG_MEDIA_CONTROLLER)
 static int cam_sync_media_controller_init(struct sync_device *sync_dev,
 	struct platform_device *pdev)
 {
@@ -1063,20 +1062,15 @@ static int cam_sync_create_debugfs(void)
 	/* Store parent inode for cleanup in caller */
 	sync_dev->dentry = dbgfileptr;
 
-	dbgfileptr = debugfs_create_bool("trigger_cb_without_switch", 0644,
+	debugfs_create_bool("trigger_cb_without_switch", 0644,
 		sync_dev->dentry, &trigger_cb_without_switch);
-	if (IS_ERR(dbgfileptr)) {
-		if (PTR_ERR(dbgfileptr) == -ENODEV)
-			CAM_WARN(CAM_SYNC, "DebugFS not enabled in kernel!");
-		else
-			rc = PTR_ERR(dbgfileptr);
-	}
+
 end:
 	return rc;
 }
 
 #if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-int cam_synx_sync_signal(int32_t sync_obj, uint32_t synx_status)
+static int cam_synx_sync_signal(int32_t sync_obj, uint32_t synx_status)
 {
 	int rc = 0;
 	uint32_t sync_status = synx_status;
@@ -1091,7 +1085,7 @@ int cam_synx_sync_signal(int32_t sync_obj, uint32_t synx_status)
 	case SYNX_STATE_SIGNALED_ERROR:
 		sync_status = CAM_SYNC_STATE_SIGNALED_ERROR;
 		break;
-	case 4: /* SYNX_STATE_SIGNALED_CANCEL: */
+	case 4: /* SYNX_STATE_SIGNALED_CANCEL */
 		sync_status = CAM_SYNC_STATE_SIGNALED_CANCEL;
 		break;
 	default:
@@ -1101,57 +1095,38 @@ int cam_synx_sync_signal(int32_t sync_obj, uint32_t synx_status)
 		break;
 	}
 
-	rc = cam_sync_signal(sync_obj, sync_status, CAM_SYNC_COMMON_EVENT_SYNX);
-	if (rc) {
+	rc = cam_sync_signal(sync_obj, sync_status,
+		CAM_SYNC_COMMON_EVENT_SYNX);
+	if (rc)
 		CAM_ERR(CAM_SYNC,
 			"synx signal failed with %d, sync_obj=%d, synx_status=%d, sync_status=%d",
-			sync_obj, synx_status, sync_status, rc);
-	}
+			rc, sync_obj, synx_status, sync_status);
 
 	return rc;
 }
 
-static int cam_sync_register_synx_bind_ops(
-	struct synx_register_params *object)
+static void cam_sync_register_synx_bind_ops(void)
 {
 	int rc = 0;
+	struct synx_register_params params;
 
-	rc = synx_register_ops(object);
+	params.name = CAM_SYNC_NAME;
+	params.type = SYNX_TYPE_CSL;
+	params.ops.register_callback = cam_sync_register_callback;
+	params.ops.deregister_callback = cam_sync_deregister_callback;
+	params.ops.enable_signaling = cam_sync_get_obj_ref;
+	params.ops.signal = cam_synx_sync_signal;
+
+	rc = synx_register_ops(&params);
 	if (rc)
-		CAM_ERR(CAM_SYNC, "synx registration fail with rc=%d", rc);
-
-	return rc;
-}
-
-static void cam_sync_unregister_synx_bind_ops(
-	struct synx_register_params *object)
-{
-	int rc = 0;
-
-	rc = synx_deregister_ops(object);
-	if (rc)
-		CAM_ERR(CAM_SYNC, "sync unregistration fail with %d", rc);
-}
-
-static void cam_sync_configure_synx_obj(struct synx_register_params *object)
-{
-	struct synx_register_params *params = object;
-
-	params->name = CAM_SYNC_NAME;
-	params->type = SYNX_TYPE_CSL;
-	params->ops.register_callback = cam_sync_register_callback;
-	params->ops.deregister_callback = cam_sync_deregister_callback;
-	params->ops.enable_signaling = cam_sync_get_obj_ref;
-	params->ops.signal = cam_synx_sync_signal;
+		CAM_ERR(CAM_SYNC, "synx registration fail with %d", rc);
 }
 #endif
 
-static int cam_sync_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_sync_probe(struct platform_device *pdev)
 {
 	int rc;
 	int idx;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	sync_dev = kzalloc(sizeof(*sync_dev), GFP_KERNEL);
 	if (!sync_dev)
@@ -1181,14 +1156,14 @@ static int cam_sync_component_bind(struct device *dev,
 
 	strlcpy(sync_dev->vdev->name, CAM_SYNC_NAME,
 				sizeof(sync_dev->vdev->name));
-	sync_dev->vdev->release  = video_device_release_empty;
+	sync_dev->vdev->release  = video_device_release;
 	sync_dev->vdev->fops     = &cam_sync_v4l2_fops;
 	sync_dev->vdev->ioctl_ops = &g_cam_sync_ioctl_ops;
 	sync_dev->vdev->minor     = -1;
+	sync_dev->vdev->vfl_type  = VFL_TYPE_VIDEO;
 	sync_dev->vdev->device_caps |= V4L2_CAP_VIDEO_CAPTURE;
-	sync_dev->vdev->vfl_type  = VFL_TYPE_GRABBER;
 	rc = video_register_device(sync_dev->vdev,
-		VFL_TYPE_GRABBER, -1);
+		VFL_TYPE_VIDEO, -1);
 	if (rc < 0) {
 		CAM_ERR(CAM_SYNC,
 			"video device registration failure rc = %d, name = %s, device_caps = %d",
@@ -1220,14 +1195,9 @@ static int cam_sync_component_bind(struct device *dev,
 
 	trigger_cb_without_switch = false;
 	cam_sync_create_debugfs();
-#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-	CAM_DBG(CAM_SYNC, "Registering with synx driver");
-	cam_sync_configure_synx_obj(&sync_dev->params);
-	rc = cam_sync_register_synx_bind_ops(&sync_dev->params);
-	if (rc)
-		goto v4l2_fail;
+#ifdef CONFIG_MSM_GLOBAL_SYNX
+	cam_sync_register_synx_bind_ops();
 #endif
-	CAM_DBG(CAM_SYNC, "Component bound successfully");
 	return rc;
 
 v4l2_fail:
@@ -1235,7 +1205,6 @@ v4l2_fail:
 register_fail:
 	cam_sync_media_controller_cleanup(sync_dev);
 mcinit_fail:
-	video_unregister_device(sync_dev->vdev);
 	video_device_release(sync_dev->vdev);
 vdev_fail:
 	mutex_destroy(&sync_dev->table_lock);
@@ -1243,77 +1212,53 @@ vdev_fail:
 	return rc;
 }
 
-static void cam_sync_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_sync_remove(struct platform_device *pdev)
 {
-	int i;
-
 	v4l2_device_unregister(sync_dev->vdev->v4l2_dev);
 	cam_sync_media_controller_cleanup(sync_dev);
-#if IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX)
-	cam_sync_unregister_synx_bind_ops(&sync_dev->params);
-#endif
-	video_unregister_device(sync_dev->vdev);
 	video_device_release(sync_dev->vdev);
 	debugfs_remove_recursive(sync_dev->dentry);
 	sync_dev->dentry = NULL;
-
-	for (i = 0; i < CAM_SYNC_MAX_OBJS; i++)
-		spin_lock_init(&sync_dev->row_spinlocks[i]);
-
 	kfree(sync_dev);
 	sync_dev = NULL;
-}
 
-const static struct component_ops cam_sync_component_ops = {
-	.bind = cam_sync_component_bind,
-	.unbind = cam_sync_component_unbind,
-};
-
-static int cam_sync_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_SYNC, "Adding Sync component");
-	rc = component_add(&pdev->dev, &cam_sync_component_ops);
-	if (rc)
-		CAM_ERR(CAM_SYNC, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-
-static int cam_sync_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_sync_component_ops);
 	return 0;
 }
 
-static const struct of_device_id cam_sync_dt_match[] = {
-	{.compatible = "qcom,cam-sync"},
-	{}
+static struct platform_device cam_sync_device = {
+	.name = "cam_sync",
+	.id = -1,
 };
 
-MODULE_DEVICE_TABLE(of, cam_sync_dt_match);
-
-struct platform_driver cam_sync_driver = {
+static struct platform_driver cam_sync_driver = {
 	.probe = cam_sync_probe,
 	.remove = cam_sync_remove,
 	.driver = {
 		.name = "cam_sync",
 		.owner = THIS_MODULE,
-		.of_match_table = cam_sync_dt_match,
 		.suppress_bind_attrs = true,
 	},
 };
 
 int cam_sync_init(void)
 {
+	int rc;
+	rc = platform_device_register(&cam_sync_device);
+	if (rc)
+		return -ENODEV;
+
 	return platform_driver_register(&cam_sync_driver);
 }
 
 void cam_sync_exit(void)
 {
+	int idx;
+
+	for (idx = 0; idx < CAM_SYNC_MAX_OBJS; idx++)
+		spin_lock_init(&sync_dev->row_spinlocks[idx]);
 	platform_driver_unregister(&cam_sync_driver);
+	platform_device_unregister(&cam_sync_device);
+	kfree(sync_dev);
 }
 
 MODULE_DESCRIPTION("Camera sync driver");

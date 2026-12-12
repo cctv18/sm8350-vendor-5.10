@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/io.h>
@@ -32,14 +32,13 @@ static int cam_a5_get_dt_properties(struct cam_hw_soc_info *soc_info)
 	}
 
 	a5_soc_info = soc_info->soc_private;
+	fw_name = a5_soc_info->fw_name;
 
 	rc = of_property_read_string(of_node, "fw_name", &fw_name);
 	if (rc < 0) {
 		CAM_ERR(CAM_ICP, "fw_name read failed");
 		goto end;
 	}
-
-	a5_soc_info->fw_name = fw_name;
 
 	rc = of_property_read_u32(of_node, "qos-val",
 		&a5_soc_info->a5_qos_val);
@@ -173,15 +172,6 @@ int cam_a5_init_soc_resources(struct cam_hw_soc_info *soc_info,
 		return rc;
 
 	return rc;
-}
-
-void cam_a5_deinit_soc_resources(struct cam_hw_soc_info *soc_info)
-{
-	int rc = 0;
-
-	rc = cam_soc_util_release_platform_resource(soc_info);
-	if (rc)
-		CAM_WARN(CAM_ICP, "release platform resources fail");
 }
 
 int cam_a5_enable_soc_resources(struct cam_hw_soc_info *soc_info)

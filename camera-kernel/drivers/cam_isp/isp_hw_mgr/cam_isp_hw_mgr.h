@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_ISP_HW_MGR_H_
@@ -10,6 +11,7 @@
 #include "cam_isp_hw_mgr_intf.h"
 #include "cam_tasklet_util.h"
 #include "cam_isp_hw.h"
+
 
 #define CAM_ISP_HW_NUM_MAX                       7
 
@@ -58,11 +60,11 @@ struct cam_isp_hw_mgr {
  * @res_type:            ISP manager resource type
  * @res_id:              resource id based on the resource type for root or
  *                       leaf resource, it matches the KMD interface port id.
- *                       For branch resource, it is defined by the ISP HW
+ *                       For branch resrouce, it is defined by the ISP HW
  *                       layer
  * @is_dual_isp          is dual isp hw resource
  * @hw_res:              hw layer resource array. For single ISP, only one ISP
- *                       hw resource will be acquired. For dual ISP, two hw
+ *                       hw resrouce will be acquired. For dual ISP, two hw
  *                       resources from different ISP HW device will be
  *                       acquired
  * @is_secure            informs whether the resource is in secure mode or not

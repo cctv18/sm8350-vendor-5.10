@@ -1,17 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, 2021, The Linux Foundation. All rights reserved.
  */
 
 #ifndef _CAM_CONTEXT_H_
 #define _CAM_CONTEXT_H_
 
 #include <linux/mutex.h>
-#include <linux/spinlock.h>
+#include <linux/spinlock_types.h>
 #include <linux/kref.h>
 #include "cam_req_mgr_interface.h"
 #include "cam_hw_mgr_intf.h"
-#include "cam_smmu_api.h"
 
 /* Forward declarations */
 struct cam_context;
@@ -21,7 +20,6 @@ struct cam_context;
 
 /* max request number */
 #define CAM_CTX_REQ_MAX              20
-#define CAM_CTX_ICP_REQ_MAX          40
 #define CAM_CTX_CFG_MAX              20
 #define CAM_CTX_RES_MAX              20
 
@@ -158,17 +156,14 @@ struct cam_ctx_crm_ops {
  * @pagefault_ops:         Function to be called on page fault
  * @dumpinfo_ops:          Function to be invoked for dumping any
  *                         context info
- * @msg_cb_ops:            Function to be called on any message from
- *                         other subdev notifications
  *
  */
 struct cam_ctx_ops {
-	struct cam_ctx_ioctl_ops      ioctl_ops;
-	struct cam_ctx_crm_ops        crm_ops;
-	cam_hw_event_cb_func          irq_ops;
-	cam_hw_pagefault_cb_func      pagefault_ops;
-	cam_ctx_info_dump_cb_func     dumpinfo_ops;
-	cam_ctx_message_cb_func       msg_cb_ops;
+	struct cam_ctx_ioctl_ops     ioctl_ops;
+	struct cam_ctx_crm_ops       crm_ops;
+	cam_hw_event_cb_func         irq_ops;
+	cam_hw_pagefault_cb_func     pagefault_ops;
+	cam_ctx_info_dump_cb_func    dumpinfo_ops;
 };
 
 /**
@@ -311,18 +306,6 @@ int cam_context_handle_crm_apply_req(struct cam_context *ctx,
 		struct cam_req_mgr_apply_request *apply);
 
 /**
- * cam_context_handle_crm_notify_frame_skip()
- *
- * @brief:        Handle notify frame skip command
- *
- * @ctx:          Object pointer for cam_context
- * @apply:        Notify frame skip command payload
- *
- */
-int cam_context_handle_crm_notify_frame_skip(
-	struct cam_context *ctx, struct cam_req_mgr_apply_request *apply);
-
-/**
  * cam_context_handle_crm_flush_req()
  *
  * @brief:        Handle flush request command
@@ -331,6 +314,9 @@ int cam_context_handle_crm_notify_frame_skip(
  * @apply:        Flush request command payload
  *
  */
+int cam_context_handle_crm_notify_frame_skip(struct cam_context *ctx,
+		struct cam_req_mgr_apply_request *apply);
+
 int cam_context_handle_crm_flush_req(struct cam_context *ctx,
 		struct cam_req_mgr_flush_request *apply);
 
@@ -364,24 +350,12 @@ int cam_context_handle_crm_dump_req(struct cam_context *ctx,
  * @brief:        Handle dump active request request command
  *
  * @ctx:          Object pointer for cam_context
- * @pf_info:      Smmu page fault info
+ * @iova:         Page fault address
+ * @buf_info:     Information about closest memory handle
  *
  */
-int cam_context_dump_pf_info(struct cam_context *ctx,
-	struct cam_smmu_pf_info *pf_info);
-
-/**
- * cam_context_handle_message()
- *
- * @brief:        Handle message callback command
- *
- * @ctx:          Object pointer for cam_context
- * @msg_type:     message type sent from other subdev
- * @data:         data from other subdev
- *
- */
-int cam_context_handle_message(struct cam_context *ctx,
-	uint32_t msg_type, uint32_t *data);
+int cam_context_dump_pf_info(struct cam_context *ctx, unsigned long iova,
+	uint32_t buf_info);
 
 /**
  * cam_context_handle_acquire_dev()

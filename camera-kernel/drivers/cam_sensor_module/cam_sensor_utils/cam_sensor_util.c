@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/kernel.h>
-#include <clocksource/arm_arch_timer.h>
 #include "cam_sensor_util.h"
 #include "cam_mem_mgr.h"
 #include "cam_res_mgr_api.h"
@@ -41,44 +41,27 @@ static struct i2c_settings_list*
 	return tmp;
 }
 
-int32_t cam_sensor_util_get_current_qtimer_ns(uint64_t *qtime_ns)
-{
-	uint64_t ticks = 0;
-	int32_t rc = 0;
-
-	ticks = arch_timer_read_counter();
-	if (ticks == 0) {
-		CAM_ERR(CAM_SENSOR, "qtimer returned 0, rc:%d", rc);
-		return -EINVAL;
-	}
-
-	if (qtime_ns != NULL) {
-		*qtime_ns = mul_u64_u32_div(ticks,
-			QTIMER_MUL_FACTOR, QTIMER_DIV_FACTOR);
-		CAM_DBG(CAM_SENSOR, "Qtimer time: 0x%x", *qtime_ns);
-	} else {
-		CAM_ERR(CAM_SENSOR, "NULL pointer passed");
-		return -EINVAL;
-	}
-
-	return rc;
-}
-
 int32_t cam_sensor_util_regulator_powerup(struct cam_hw_soc_info *soc_info)
 {
 	int32_t i, rc = 0;
-	/* Initialize regulators to default parameters */
+
+	if (!soc_info || !soc_info->dev) {
+		CAM_ERR(CAM_SENSOR, "Invalid arguments");
+		return -EINVAL;
+	}
+
 	for (i = 0; i < soc_info->num_rgltr; i++) {
 		soc_info->rgltr[i] = devm_regulator_get(soc_info->dev,
 					soc_info->rgltr_name[i]);
 		if (IS_ERR_OR_NULL(soc_info->rgltr[i])) {
 			rc = PTR_ERR(soc_info->rgltr[i]);
 			rc = rc ? rc : -EINVAL;
-			CAM_ERR(CAM_ACTUATOR, "get failed for regulator %s %d",
-				 soc_info->rgltr_name[i], rc);
+			CAM_ERR(CAM_SENSOR, "get failed for regulator %s %d",
+				soc_info->rgltr_name[i], rc);
+			soc_info->rgltr[i] = NULL;
 			return rc;
 		}
-		CAM_DBG(CAM_ACTUATOR, "get for regulator %s",
+		CAM_DBG(CAM_SENSOR, "get for regulator %s",
 			soc_info->rgltr_name[i]);
 	}
 
@@ -319,64 +302,7 @@ static int32_t cam_sensor_get_io_buffer(
 			io_cfg->direction);
 		rc = -EINVAL;
 	}
-	return rc;
-}
-
-int32_t cam_sensor_util_write_qtimer_to_io_buffer(
-	struct cam_buf_io_cfg *io_cfg)
-{
-	uintptr_t buf_addr = 0x0, target_buf = 0x0;
-	size_t buf_size = 0, target_size = 0;
-	int32_t rc = 0;
-	uint64_t qtime_ns = 0;
-
-	if (io_cfg == NULL) {
-		CAM_ERR(CAM_SENSOR,
-			"Invalid args, io buf is NULL");
-		return -EINVAL;
-	}
-
-	if (io_cfg->direction == CAM_BUF_OUTPUT) {
-		rc = cam_mem_get_cpu_buf(io_cfg->mem_handle[0],
-			&buf_addr, &buf_size);
-		if ((rc < 0) || (!buf_addr)) {
-			CAM_ERR(CAM_SENSOR,
-				"invalid buffer, rc: %d, buf_addr: %pK",
-				rc, buf_addr);
-			return -EINVAL;
-		}
-		CAM_DBG(CAM_SENSOR,
-			"buf_addr: %pK, buf_size: %zu, offsetsize: %d",
-			(void *)buf_addr, buf_size, io_cfg->offsets[0]);
-		if (io_cfg->offsets[0] >= buf_size) {
-			CAM_ERR(CAM_SENSOR,
-				"invalid size:io_cfg->offsets[0]: %d, buf_size: %d",
-				io_cfg->offsets[0], buf_size);
-			return -EINVAL;
-		}
-
-		target_buf  = buf_addr + io_cfg->offsets[0];
-		target_size = buf_size - io_cfg->offsets[0];
-
-		if (target_size < sizeof(uint64_t)) {
-			CAM_ERR(CAM_SENSOR,
-				"not enough size for qtimer, target_size:%d",
-				target_size);
-			return -EINVAL;
-		}
-
-		rc = cam_sensor_util_get_current_qtimer_ns(&qtime_ns);
-		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR, "failed to get qtimer rc:%d");
-			return rc;
-		}
-
-		memcpy((void *)target_buf, &qtime_ns, sizeof(uint64_t));
-	} else {
-		CAM_ERR(CAM_SENSOR, "Invalid direction: %d",
-			io_cfg->direction);
-		rc = -EINVAL;
-	}
+	cam_mem_put_cpu_buf(io_cfg->mem_handle[0]);
 	return rc;
 }
 
@@ -824,9 +750,12 @@ int cam_sensor_i2c_command_parser(
 			}
 		}
 		i2c_reg_settings->is_settings_valid = 1;
+		cam_mem_put_cpu_buf(cmd_desc[i].mem_handle);
 	}
+	return rc;
 
 end:
+	cam_mem_put_cpu_buf(cmd_desc[i].mem_handle);
 	return rc;
 }
 
@@ -1089,29 +1018,6 @@ int32_t msm_camera_fill_vreg_params(
 				power_setting[i].seq_val = INVALID_VREG;
 			break;
 
-		case SENSOR_VANA1:
-			for (j = 0; j < num_vreg; j++) {
-				if (!strcmp(soc_info->rgltr_name[j],
-					"cam_vana1")) {
-					CAM_DBG(CAM_SENSOR,
-						"i: %d j: %d cam_vana1", i, j);
-					power_setting[i].seq_val = j;
-
-					if (VALIDATE_VOLTAGE(
-						soc_info->rgltr_min_volt[j],
-						soc_info->rgltr_max_volt[j],
-						power_setting[i].config_val)) {
-						soc_info->rgltr_min_volt[j] =
-						soc_info->rgltr_max_volt[j] =
-						power_setting[i].config_val;
-					}
-					break;
-				}
-			}
-			if (j == num_vreg)
-				power_setting[i].seq_val = INVALID_VREG;
-			break;
-
 		case SENSOR_VAF:
 			for (j = 0; j < num_vreg; j++) {
 
@@ -1222,8 +1128,7 @@ int cam_sensor_util_request_gpio_table(
 	}
 
 	for (i = 0; i < size; i++) {
-		CAM_DBG(CAM_SENSOR, "%s%d, i: %d, gpio %d dir %lld",
-			soc_info->dev_name, soc_info->index, i,
+		CAM_DBG(CAM_SENSOR, "i: %d, gpio %d dir %ld",  i,
 			gpio_tbl[i].gpio, gpio_tbl[i].flags);
 	}
 
@@ -1249,45 +1154,6 @@ int cam_sensor_util_request_gpio_table(
 	return rc;
 }
 
-bool cam_sensor_util_check_gpio_is_shared(
-	struct cam_hw_soc_info *soc_info)
-{
-	int rc = 0;
-	uint8_t size = 0;
-	struct cam_soc_gpio_data *gpio_conf =
-			soc_info->gpio_data;
-	struct gpio *gpio_tbl = NULL;
-
-	if (!gpio_conf) {
-		CAM_DBG(CAM_SENSOR, "No GPIO data");
-		return false;
-	}
-
-	if (gpio_conf->cam_gpio_common_tbl_size <= 0) {
-		CAM_DBG(CAM_SENSOR, "No GPIO entry");
-		return false;
-	}
-
-	gpio_tbl = gpio_conf->cam_gpio_req_tbl;
-	size = gpio_conf->cam_gpio_req_tbl_size;
-
-	if (!gpio_tbl || !size) {
-		CAM_ERR(CAM_SENSOR, "invalid gpio_tbl %pK / size %d",
-			gpio_tbl, size);
-		return false;
-	}
-
-	rc = cam_res_mgr_util_check_if_gpio_is_shared(
-		gpio_tbl, size);
-	if (!rc) {
-		CAM_DBG(CAM_SENSOR,
-			"dev: %s don't have shared gpio resources",
-			soc_info->dev_name);
-		return false;
-	}
-
-	return true;
-}
 
 static int32_t cam_sensor_validate(void *ptr, size_t remain_buf)
 {
@@ -1578,8 +1444,6 @@ int cam_get_dt_power_setting_data(struct device_node *of_node,
 			ps[i].seq_type = SENSOR_VIO;
 		} else if (!strcmp(seq_name, "cam_vana")) {
 			ps[i].seq_type = SENSOR_VANA;
-		} else if (!strcmp(seq_name, "cam_vana1")) {
-			ps[i].seq_type = SENSOR_VANA1;
 		} else if (!strcmp(seq_name, "cam_clk")) {
 			ps[i].seq_type = SENSOR_MCLK;
 		} else {
@@ -1705,24 +1569,6 @@ int cam_sensor_util_init_gpio_pin_tbl(
 
 		CAM_DBG(CAM_SENSOR, "gpio-vana %d",
 			gpio_num_info->gpio_num[SENSOR_VANA]);
-	}
-
-	rc = of_property_read_u32(of_node, "gpio-vana1", &val);
-	if (rc != -EINVAL) {
-		if (rc < 0) {
-			CAM_ERR(CAM_SENSOR, "read gpio-vana1 failed rc %d", rc);
-			goto free_gpio_info;
-		} else if (val >= gpio_array_size) {
-			CAM_ERR(CAM_SENSOR, "gpio-vana1 invalid %d", val);
-			rc = -EINVAL;
-			goto free_gpio_info;
-		}
-		gpio_num_info->gpio_num[SENSOR_VANA1] =
-			gconf->cam_gpio_common_tbl[val].gpio;
-		gpio_num_info->valid[SENSOR_VANA1] = 1;
-
-		CAM_DBG(CAM_SENSOR, "gpio-vana1 %d",
-			gpio_num_info->gpio_num[SENSOR_VANA1]);
 	}
 
 	rc = of_property_read_u32(of_node, "gpio-vio", &val);
@@ -2024,6 +1870,9 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		return -EINVAL;
 	}
 
+	if (soc_info->use_shared_clk)
+		cam_res_mgr_shared_clk_config(true);
+
 	ret = msm_camera_pinctrl_init(&(ctrl->pinctrl_info), ctrl->dev);
 	if (ret < 0) {
 		/* Some sensor subdev no pinctrl. */
@@ -2033,10 +1882,15 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		ctrl->cam_pinctrl_status = 1;
 	}
 
-	rc = cam_sensor_util_request_gpio_table(soc_info, 1);
-	if (rc < 0) {
-		no_gpio = rc;
+	if (cam_res_mgr_shared_pinctrl_init()) {
+		CAM_ERR(CAM_SENSOR,
+			"Failed to init shared pinctrl");
+		return -EINVAL;
 	}
+
+	rc = cam_sensor_util_request_gpio_table(soc_info, 1);
+	if (rc < 0)
+		no_gpio = rc;
 
 	if (ctrl->cam_pinctrl_status) {
 		ret = pinctrl_select_state(
@@ -2045,6 +1899,11 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		if (ret)
 			CAM_ERR(CAM_SENSOR, "cannot set pin to active state");
 	}
+
+	ret = cam_res_mgr_shared_pinctrl_select_state(true);
+	if (ret)
+		CAM_ERR(CAM_SENSOR,
+			"Cannot set shared pin to active state");
 
 	CAM_DBG(CAM_SENSOR, "power setting size: %d", ctrl->power_setting_size);
 
@@ -2110,8 +1969,7 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 			for (j = 0; j < soc_info->num_clk; j++) {
 				rc = cam_soc_util_clk_enable(soc_info->clk[j],
 					soc_info->clk_name[j],
-					soc_info->clk_rate[0][j],
-					NULL);
+					soc_info->clk_rate[0][j]);
 				if (rc)
 					break;
 			}
@@ -2148,7 +2006,6 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 			}
 			break;
 		case SENSOR_VANA:
-		case SENSOR_VANA1:
 		case SENSOR_VDIG:
 		case SENSOR_VIO:
 		case SENSOR_VAF:
@@ -2222,6 +2079,11 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 				(power_setting->delay * 1000) + 1000);
 	}
 
+	ret = cam_res_mgr_shared_pinctrl_post_init();
+	if (ret)
+		CAM_ERR(CAM_SENSOR,
+			"Failed to post init shared pinctrl");
+
 	return 0;
 power_up_failed:
 	CAM_ERR(CAM_SENSOR, "failed");
@@ -2257,7 +2119,6 @@ power_up_failed:
 				[power_setting->seq_type], GPIOF_OUT_INIT_LOW);
 			break;
 		case SENSOR_VANA:
-		case SENSOR_VANA1:
 		case SENSOR_VDIG:
 		case SENSOR_VIO:
 		case SENSOR_VAF:
@@ -2289,7 +2150,6 @@ power_up_failed:
 				}
 				power_setting->data[0] =
 						soc_info->rgltr[vreg_idx];
-
 			} else {
 				CAM_ERR(CAM_SENSOR, "seq_val:%d > num_vreg: %d",
 					power_setting->seq_val, num_vreg);
@@ -2321,7 +2181,14 @@ power_up_failed:
 		devm_pinctrl_put(ctrl->pinctrl_info.pinctrl);
 	}
 
+	if (soc_info->use_shared_clk)
+		cam_res_mgr_shared_clk_config(false);
+
+	cam_res_mgr_shared_pinctrl_select_state(false);
+	cam_res_mgr_shared_pinctrl_put();
+
 	ctrl->cam_pinctrl_status = 0;
+
 	cam_sensor_util_request_gpio_table(soc_info, 0);
 
 	return rc;
@@ -2417,7 +2284,6 @@ int cam_sensor_util_power_down(struct cam_sensor_power_ctrl_t *ctrl,
 
 			break;
 		case SENSOR_VANA:
-		case SENSOR_VANA1:
 		case SENSOR_VDIG:
 		case SENSOR_VIO:
 		case SENSOR_VAF:
@@ -2495,8 +2361,15 @@ int cam_sensor_util_power_down(struct cam_sensor_power_ctrl_t *ctrl,
 		devm_pinctrl_put(ctrl->pinctrl_info.pinctrl);
 	}
 
-	cam_sensor_util_request_gpio_table(soc_info, 0);
+	if (soc_info->use_shared_clk)
+		cam_res_mgr_shared_clk_config(false);
+
+	cam_res_mgr_shared_pinctrl_select_state(false);
+	cam_res_mgr_shared_pinctrl_put();
+
 	ctrl->cam_pinctrl_status = 0;
+
+	cam_sensor_util_request_gpio_table(soc_info, 0);
 
 	return 0;
 }

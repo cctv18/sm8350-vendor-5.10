@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
  */
 
 #include <linux/device.h>
@@ -10,6 +10,8 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
+#include <dt-bindings/msm-camera.h>
+
 #include "cam_cpas_api.h"
 #include "cam_cpas_hw_intf.h"
 #include "cam_cpas_hw.h"
@@ -17,6 +19,7 @@
 
 static uint cpas_dump;
 module_param(cpas_dump, uint, 0644);
+
 
 void cam_cpas_dump_axi_vote_info(
 	const struct cam_cpas_client *cpas_client,
@@ -342,9 +345,6 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 					}
 				}
 
-				cpas_core->axi_port[mnoc_idx].axi_port_name =
-					cpas_core->axi_port[mnoc_idx]
-						.bus_client.common_data.name;
 				cpas_core->axi_port
 					[mnoc_idx].ib_bw_voting_needed
 					= of_property_read_bool(curr_node,
@@ -466,33 +466,24 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 	return 0;
 }
 
-
-
 int cam_cpas_get_hw_features(struct platform_device *pdev,
 	struct cam_cpas_private_soc *soc_private)
 {
 	struct device_node *of_node;
 	void *fuse;
-	uint32_t fuse_addr, fuse_mask, fuse_shift;
-	uint32_t val = 0, fuse_val = 0, feature;
-	uint32_t enable_type = 0, hw_map = 0;
-	int count = 0, i = 0, j = 0,  num_feature = 0, num_fuse = 0;
-	struct cam_cpas_feature_info *feature_info;
+	uint32_t fuse_addr, fuse_bit;
+	uint32_t fuse_val = 0, feature;
+	uint32_t enable_type = 0, hw_id = 0;
+	int count = 0, i = 0, num_feature = 0, num_fuse = 0;
+	uint32_t j;
 
 	of_node = pdev->dev.of_node;
 	count = of_property_count_u32_elems(of_node, "cam_hw_fuse");
 
 	CAM_DBG(CAM_CPAS, "fuse info elements count %d", count);
 
-	if (count <= 0) {
-		CAM_INFO(CAM_CPAS, "No or invalid fuse entries count: %d",
-			count);
+	if (count <= 0)
 		goto end;
-	} else if (count%5 != 0) {
-		CAM_INFO(CAM_CPAS, "fuse entries should be multiple of 5 %d",
-			count);
-		goto end;
-	}
 
 	for (i = 0; (i + 5) <= count; i = i + 5) {
 		of_property_read_u32_index(of_node, "cam_hw_fuse", i,
@@ -500,46 +491,31 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 		of_property_read_u32_index(of_node, "cam_hw_fuse", i + 1,
 				&fuse_addr);
 		of_property_read_u32_index(of_node, "cam_hw_fuse", i + 2,
-				&fuse_mask);
+				&fuse_bit);
 		of_property_read_u32_index(of_node, "cam_hw_fuse", i + 3,
 				&enable_type);
 		of_property_read_u32_index(of_node, "cam_hw_fuse", i + 4,
-				&hw_map);
-		val = ffs(fuse_mask);
-		if (val == 0) {
-			CAM_ERR(CAM_CPAS, "fuse_mask not valid 0x%x",
-				fuse_mask);
-			fuse_shift = 0;
-		} else {
-			fuse_shift = val - 1;
-		}
+				&hw_id);
 		CAM_INFO(CAM_CPAS,
-			"feature 0x%x addr 0x%x, mask 0x%x, shift 0x%x type 0x%x hw_map 0x%x",
-			feature, fuse_addr, fuse_mask, fuse_shift, enable_type,
-			hw_map);
+			"feature 0x%x addr 0x%x, bit %d enable type:%d hw_id=%d",
+				feature, fuse_addr, fuse_bit,
+				enable_type, hw_id);
 
 		fuse = ioremap(fuse_addr, 4);
 		if (fuse) {
 			fuse_val = cam_io_r(fuse);
-			for (j = 0; (j < num_fuse) && (j < CAM_CPAS_FUSES_MAX);
-				j++) {
+			for (j = 0; (j < (uint32_t)num_fuse) &&
+				(j < CAM_CPAS_FUSES_MAX); j++) {
 				if (soc_private->fuse_info.fuse_val[j].fuse_id
 					== fuse_addr)
 					break;
 			}
-			if (j >= CAM_CPAS_FUSES_MAX) {
-				CAM_ERR(CAM_CPAS,
-					"fuse_info array overflow! %d", j);
-				goto end;
-			}
-			if (j == num_fuse) {
+			if (j == (uint32_t)num_fuse &&
+				num_fuse < CAM_CPAS_FUSES_MAX) {
 				soc_private->fuse_info.fuse_val[j].fuse_id =
 					fuse_addr;
 				soc_private->fuse_info.fuse_val[j].fuse_val =
 					fuse_val;
-				CAM_INFO(CAM_CPAS,
-					"fuse_addr 0x%x, fuse_val %x",
-					fuse_addr, fuse_val);
 				num_fuse++;
 			}
 		} else {
@@ -548,73 +524,53 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 				"fuse register io remap failed fuse_addr:0x%x feature0x%x ",
 				fuse_addr, feature);
 
-			if (enable_type == CAM_CPAS_FEATURE_TYPE_ENABLE ||
-				enable_type == CAM_CPAS_FEATURE_TYPE_DISABLE)
-				fuse_val = (enable_type) ? ~fuse_mask :
-					fuse_mask;
+			if (enable_type)
+				fuse_val = ~BIT(fuse_bit);
 			else
-				fuse_val = 0;
-		}
-
-		if (num_feature >= CAM_CPAS_MAX_FUSE_FEATURE) {
-			CAM_ERR(CAM_CPAS, "feature_info array overflow %d",
-				num_feature);
-			goto end;
+				fuse_val = BIT(fuse_bit);
 		}
 
 		soc_private->feature_info[num_feature].feature =
 			feature;
-		soc_private->feature_info[num_feature].hw_map = hw_map;
-		soc_private->feature_info[num_feature].type = enable_type;
-		feature_info = &soc_private->feature_info[num_feature];
+		soc_private->feature_info[num_feature].hw_id = hw_id;
 
-		if (enable_type != CAM_CPAS_FEATURE_TYPE_VALUE) {
-			if (enable_type == CAM_CPAS_FEATURE_TYPE_ENABLE) {
-				/*
-				 * fuse is for enable feature
-				 * if fust bit is set means feature is enabled
-				 * or HW is enabled
-				 */
-				if (fuse_val & fuse_mask)
-					feature_info->enable = true;
-				else
-					feature_info->enable = false;
-			} else if (enable_type ==
-				CAM_CPAS_FEATURE_TYPE_DISABLE){
-				/*
-				 * fuse is for disable feature
-				 * if fust bit is set means feature is disabled
-				 * or HW is disabled
-				 */
-				if (fuse_val & fuse_mask)
-					feature_info->enable = false;
-				else
-					feature_info->enable = true;
-			} else {
-				CAM_ERR(CAM_CPAS,
-					"Feature type not valid, type: %d",
-					enable_type);
-				goto end;
-			}
-			CAM_INFO(CAM_CPAS,
-				"feature 0x%x enable=%d hw_map=0x%x",
-				feature_info->feature, feature_info->enable,
-				feature_info->hw_map);
+		if (enable_type) {
+		/*
+		 * fuse is for enable feature
+		 * if fust bit is set means feature is enabled or
+		 * HW is enabled
+		 */
+			if (fuse_val & BIT(fuse_bit))
+				soc_private->feature_info[num_feature].enable =
+				true;
+			else
+				soc_private->feature_info[num_feature].enable =
+				false;
 		} else {
-			feature_info->value =
-				(fuse_val & fuse_mask) >> fuse_shift;
-			CAM_INFO(CAM_CPAS,
-				"feature 0x%x value=0x%x hw_map=0x%x",
-				feature_info->feature, feature_info->value,
-				feature_info->hw_map);
+		/*
+		 * fuse is for disable feature
+		 * if fust bit is set means feature is disabled or
+		 * HW is disabled
+		 */
+			if (fuse_val & BIT(fuse_bit))
+				soc_private->feature_info[num_feature].enable =
+				false;
+			else
+				soc_private->feature_info[num_feature].enable =
+				true;
 		}
+		CAM_INFO(CAM_CPAS,
+			"num entries:%d feature 0x%x enable=%d hw id=%d",
+				num_feature,
+				soc_private->feature_info[num_feature].feature,
+				soc_private->feature_info[num_feature].enable,
+				soc_private->feature_info[num_feature].hw_id);
 		num_feature++;
-		iounmap(fuse);
 	}
 
 end:
 	soc_private->fuse_info.num_fuses = num_fuse;
-	soc_private->num_feature_info = num_feature;
+	soc_private->num_feature_entries = num_feature;
 	return 0;
 }
 
@@ -633,7 +589,7 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 	}
 
 	of_node = pdev->dev.of_node;
-
+	soc_private->num_feature_entries = 0;
 	rc = of_property_read_string(of_node, "arch-compat",
 		&soc_private->arch_compat);
 	if (rc) {
@@ -655,6 +611,10 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 			(u32 *)&soc_private->camnoc_axi_min_ib_bw);
 	}
 
+	soc_private->custom_id = 0;
+	rc = of_property_read_u32(of_node,
+				"custom-id",
+				&soc_private->custom_id);
 	if (rc) {
 		CAM_DBG(CAM_CPAS,
 			"failed to read camnoc-axi-min-ib-bw rc:%d", rc);
@@ -900,39 +860,6 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 		goto cleanup_tree;
 	}
 
-	/* Optional rpmh bcm info */
-	count = of_property_count_u32_elems(of_node, "rpmh-bcm-info");
-	/*
-	 * We expect count=5(CAM_RPMH_BCM_INFO_MAX) if valid rpmh bcm info
-	 * is available.
-	 * 0 - Total number of BCMs
-	 * 1 - First BCM FE (front-end) register offset.
-	 *     These represent requested clk plan by sw
-	 * 2 - First BCM BE (back-end) register offset.
-	 *     These represent actual clk plan at hw
-	 * 3 - DDR BCM index
-	 * 4 - MMNOC BCM index
-	 */
-	if (count == CAM_RPMH_BCM_INFO_MAX) {
-		for (i = 0; i < count; i++) {
-			rc = of_property_read_u32_index(of_node,
-				"rpmh-bcm-info", i, &soc_private->rpmh_info[i]);
-			if (rc) {
-				CAM_ERR(CAM_CPAS,
-					"Incorrect rpmh info at %d, count=%d",
-					i, count);
-				break;
-			}
-			CAM_DBG(CAM_CPAS, "RPMH BCM Info [%d]=0x%x",
-				i, soc_private->rpmh_info[i]);
-		}
-
-		if (rc)
-			soc_private->rpmh_info[CAM_RPMH_NUMBER_OF_BCMS] = 0;
-	} else {
-		CAM_DBG(CAM_CPAS, "RPMH BCM info not available in DT, count=%d",
-			count);
-	}
 	return 0;
 
 cleanup_tree:

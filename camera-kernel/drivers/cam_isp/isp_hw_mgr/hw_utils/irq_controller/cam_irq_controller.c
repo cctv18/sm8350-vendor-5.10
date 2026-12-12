@@ -4,7 +4,7 @@
  */
 
 #include <linux/slab.h>
-#include <linux/spinlock.h>
+#include <linux/spinlock_types.h>
 #include <linux/list.h>
 #include <linux/ratelimit.h>
 
@@ -695,9 +695,8 @@ irqreturn_t cam_irq_controller_handle_irq(int irq_num, void *priv)
 	if (!controller)
 		return IRQ_NONE;
 
-	CAM_DBG(CAM_IRQ_CTRL,
-		"Locking: %s IRQ Controller: [%pK], lock handle: %pK",
-		controller->name, controller, &controller->lock);
+	CAM_DBG(CAM_IRQ_CTRL, "locking controller %pK name %s lock %pK",
+		controller, controller->name, &controller->lock);
 	spin_lock(&controller->lock);
 	for (i = 0; i < controller->num_registers; i++) {
 		irq_register = &controller->irq_register_arr[i];
@@ -722,28 +721,19 @@ irqreturn_t cam_irq_controller_handle_irq(int irq_num, void *priv)
 			if (irq_register->top_half_enable_mask[j] &
 				controller->irq_status_arr[i])
 				need_th_processing[j] = true;
-
-			CAM_DBG(CAM_IRQ_CTRL,
-				"i %d j %d need_th_processing = %d",
-				i, j, need_th_processing[j]);
+				CAM_DBG(CAM_IRQ_CTRL,
+					"i %d j %d need_th_processing = %d",
+					i, j, need_th_processing[j]);
 		}
 	}
 
 	CAM_DBG(CAM_IRQ_CTRL, "Status Registers read Successful");
 
-	if (controller->global_clear_offset) {
+	if (controller->global_clear_offset)
 		cam_io_w_mb(controller->global_clear_bitmask,
 			controller->mem_base + controller->global_clear_offset);
-		for (i = 0; i < controller->num_registers; i++) {
-			irq_register = &controller->irq_register_arr[i];
-			if (controller->irq_status_arr[i])
-				cam_io_w_mb(0x0, controller->mem_base +
-					irq_register->clear_reg_offset);
-		}
 
-		CAM_DBG(CAM_IRQ_CTRL, "Global Clear done from %s",
-			controller->name);
-	}
+	CAM_DBG(CAM_IRQ_CTRL, "Status Clear done");
 
 	for (i = 0; i < CAM_IRQ_PRIORITY_MAX; i++) {
 		if (need_th_processing[i]) {
@@ -753,9 +743,8 @@ irqreturn_t cam_irq_controller_handle_irq(int irq_num, void *priv)
 		}
 	}
 	spin_unlock(&controller->lock);
-	CAM_DBG(CAM_IRQ_CTRL,
-		"Unlocked: %s IRQ Controller: %pK, lock handle: %pK",
-		controller->name, controller, &controller->lock);
+	CAM_DBG(CAM_IRQ_CTRL, "unlocked controller %pK name %s lock %pK",
+		controller, controller->name, &controller->lock);
 
 	return IRQ_HANDLED;
 }

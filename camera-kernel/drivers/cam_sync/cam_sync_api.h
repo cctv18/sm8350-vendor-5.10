@@ -76,7 +76,7 @@ int cam_sync_deregister_callback(sync_callback cb_func,
  * @param sync_obj: int referencing the sync object.
  * @param status: Status of the signaling. Can be either SYNC_SIGNAL_ERROR or
  * SYNC_SIGNAL_SUCCESS.
- * @param evt_param: Event parameter
+ * @param evt_param: Event reason code passed along to user space.
  *
  * @return Status of operation. Negative in case of error. Zero otherwise.
  */

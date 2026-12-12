@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2018, 2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
 #include "cam_sync_util.h"
@@ -292,10 +292,12 @@ void cam_sync_util_cb_dispatch(struct work_struct *cb_dispatch_work)
 	struct sync_callback_info *cb_info = container_of(cb_dispatch_work,
 		struct sync_callback_info,
 		cb_dispatch_work);
+
 	sync_callback sync_data = cb_info->callback_func;
 
 	cam_req_mgr_thread_switch_delay_detect(
 			cb_info->workq_scheduled_ts);
+
 	sync_data(cb_info->sync_obj, cb_info->status, cb_info->cb_data);
 
 	kfree(cb_info);
@@ -395,10 +397,10 @@ void cam_sync_util_send_v4l2_event(uint32_t id,
 	}
 
 	memcpy(payload_data, payload, len);
+
 	v4l2_event_queue(sync_dev->vdev, &event);
 	CAM_DBG(CAM_SYNC, "send v4l2 event version %d for sync_obj :%d",
-		sync_dev->version,
-		sync_obj);
+		sync_dev->version, sync_obj);
 }
 
 int cam_sync_util_update_parent_state(struct sync_table_row *parent_row,

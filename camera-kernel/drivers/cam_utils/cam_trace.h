@@ -11,7 +11,7 @@
 #undef TRACE_INCLUDE_PATH
 #define TRACE_INCLUDE_PATH .
 #undef TRACE_INCLUDE_FILE
-#define TRACE_INCLUDE_FILE ../../techpack/camera/drivers/cam_utils/cam_trace
+#define TRACE_INCLUDE_FILE ./cam_trace
 
 #include <linux/tracepoint.h>
 #include <media/cam_req_mgr.h>
@@ -85,21 +85,6 @@ TRACE_EVENT(cam_log_event,
 		"%s: %s val1=%llu val2=%llu",
 			__get_str(string1), __get_str(string2),
 			__entry->val1, __entry->val2
-	)
-);
-
-TRACE_EVENT(cam_log_debug,
-	TP_PROTO(const char *string1),
-	TP_ARGS(string1),
-	TP_STRUCT__entry(
-		__string(string1, string1)
-	),
-	TP_fast_assign(
-		__assign_str(string1, string1);
-	),
-	TP_printk(
-		"%s",
-		__get_str(string1)
 	)
 );
 

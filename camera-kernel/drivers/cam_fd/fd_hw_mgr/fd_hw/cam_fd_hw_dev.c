@@ -17,12 +17,10 @@
 #include "cam_fd_hw_v41.h"
 #include "cam_fd_hw_v501.h"
 #include "cam_fd_hw_v600.h"
-#include "camera_main.h"
 
 static char fd_dev_name[8];
 
-static int cam_fd_hw_dev_component_bind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_fd_hw_dev_probe(struct platform_device *pdev)
 {
 	struct cam_hw_info *fd_hw;
 	struct cam_hw_intf *fd_hw_intf;
@@ -33,7 +31,6 @@ static int cam_fd_hw_dev_component_bind(struct device *dev,
 	uint32_t hw_idx;
 	struct cam_fd_hw_init_args init_args;
 	struct cam_fd_hw_deinit_args deinit_args;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	fd_hw_intf = kzalloc(sizeof(struct cam_hw_intf), GFP_KERNEL);
 	if (!fd_hw_intf)
@@ -133,8 +130,7 @@ static int cam_fd_hw_dev_component_bind(struct device *dev,
 	}
 
 	platform_set_drvdata(pdev, fd_hw_intf);
-	CAM_DBG(CAM_FD, "FD:%d component bound successfully",
-		fd_hw_intf->hw_idx);
+	CAM_DBG(CAM_FD, "FD-%d probe successful", fd_hw_intf->hw_idx);
 
 	return rc;
 
@@ -153,30 +149,30 @@ free_memory:
 	return rc;
 }
 
-static void cam_fd_hw_dev_component_unbind(struct device *dev,
-	struct device *master_dev, void *data)
+static int cam_fd_hw_dev_remove(struct platform_device *pdev)
 {
 	int rc = 0;
 	struct cam_hw_intf *fd_hw_intf;
 	struct cam_hw_info *fd_hw;
 	struct cam_fd_core *fd_core;
-	struct platform_device *pdev = to_platform_device(dev);
 
 	fd_hw_intf = platform_get_drvdata(pdev);
 	if (!fd_hw_intf) {
 		CAM_ERR(CAM_FD, "Invalid fd_hw_intf from pdev");
-		return;
+		return -EINVAL;
 	}
 
 	fd_hw = fd_hw_intf->hw_priv;
 	if (!fd_hw) {
 		CAM_ERR(CAM_FD, "Invalid fd_hw from fd_hw_intf");
+		rc = -ENODEV;
 		goto free_fd_hw_intf;
 	}
 
 	fd_core = (struct cam_fd_core *)fd_hw->core_info;
 	if (!fd_core) {
 		CAM_ERR(CAM_FD, "Invalid fd_core from fd_hw");
+		rc = -EINVAL;
 		goto deinit_platform_res;
 	}
 
@@ -192,29 +188,8 @@ deinit_platform_res:
 
 free_fd_hw_intf:
 	kfree(fd_hw_intf);
-}
-
-const static struct component_ops cam_fd_hw_dev_component_ops = {
-	.bind = cam_fd_hw_dev_component_bind,
-	.unbind = cam_fd_hw_dev_component_unbind,
-};
-
-static int cam_fd_hw_dev_probe(struct platform_device *pdev)
-{
-	int rc = 0;
-
-	CAM_DBG(CAM_FD, "Adding FD HW dev component");
-	rc = component_add(&pdev->dev, &cam_fd_hw_dev_component_ops);
-	if (rc)
-		CAM_ERR(CAM_FD, "failed to add component rc: %d", rc);
 
 	return rc;
-}
-
-static int cam_fd_hw_dev_remove(struct platform_device *pdev)
-{
-	component_del(&pdev->dev, &cam_fd_hw_dev_component_ops);
-	return 0;
 }
 
 static const struct of_device_id cam_fd_hw_dt_match[] = {
@@ -234,7 +209,7 @@ static const struct of_device_id cam_fd_hw_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, cam_fd_hw_dt_match);
 
-struct platform_driver cam_fd_hw_driver = {
+static struct platform_driver cam_fd_hw_driver = {
 	.probe = cam_fd_hw_dev_probe,
 	.remove = cam_fd_hw_dev_remove,
 	.driver = {
