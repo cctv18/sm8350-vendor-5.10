@@ -197,4 +197,17 @@ chmod 644 /data/local/tmp/mtp-usb-bind.log 2>/dev/null
 } > /data/local/tmp/mtp-usb-status.txt 2>/dev/null
 chmod 644 /data/local/tmp/mtp-usb-status.txt 2>/dev/null
 
+# Restore a non-default dual-port selection after the initial single attach.
+# The common case (USB0 device / USB1 host / MTP) is already active and does
+# not touch the gadget a second time.
+if [ -f /data/adb/mtp8350_usb_dual.conf ] &&
+   [ -x /data/adb/mtp-usb-dual.sh ]; then
+    . /data/adb/mtp8350_usb_dual.conf
+    if [ "$USB0_ROLE" != "device" ] || [ "$USB1_ROLE" != "host" ] ||
+       [ "$USB_FUNC" != "mtp" ]; then
+        log "restoring saved usb0=$USB0_ROLE usb1=$USB1_ROLE func=$USB_FUNC"
+        setsid /data/adb/mtp-usb-dual.sh load >>"$LOG" 2>&1 </dev/null &
+    fi
+fi
+
 exit 0
