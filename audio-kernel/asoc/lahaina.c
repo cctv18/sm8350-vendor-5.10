@@ -8249,6 +8249,8 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	int ret = 0;
 	uint index = 0;
 	struct clk *lpass_audio_hw_vote = NULL;
+	const struct snd_soc_dapm_route *of_routes = NULL;
+	int of_num_routes = 0;
 
 	if (!pdev->dev.of_node) {
 		dev_err(&pdev->dev, "%s: No platform supplied from device tree\n", __func__);
@@ -8319,6 +8321,9 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
         }
 
 	/* Some board variants omit optional codec widgets (haptics/AUXPCM); keep card registration tolerant like the 5.4 vendor kernel. */
+	of_routes = card->of_dapm_routes;
+	of_num_routes = card->num_of_dapm_routes;
+
 	card->disable_route_checks = true;
 	/* 5.10 ASoC core guards component routes but not card->of_dapm_routes. */
 	card->num_of_dapm_routes = 0;
@@ -8338,6 +8343,26 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	}
 	dev_info(&pdev->dev, "%s: Sound card %s registered\n",
 		 __func__, card->name);
+
+	if (of_routes && of_num_routes) {
+		int i, route_ret, routes_added = 0;
+
+		/*
+		 * The card-level DT routes include the links between the
+		 * platform and codec DAPM contexts.  Add them one by one so
+		 * routes for optional widgets that are absent on this board
+		 * are skipped without dropping the valid links.
+		 */
+		for (i = 0; i < of_num_routes; i++) {
+			route_ret = snd_soc_dapm_add_routes(&card->dapm,
+							    &of_routes[i], 1);
+			if (!route_ret)
+				routes_added++;
+		}
+		dev_info(&pdev->dev,
+			 "%s: added %d of %d optional OF DAPM routes\n",
+			 __func__, routes_added, of_num_routes);
+	}
 
 	ret = of_property_read_u32(pdev->dev.of_node, "qcom,tdm-max-slots",
 				   &pdata->tdm_max_slots);
