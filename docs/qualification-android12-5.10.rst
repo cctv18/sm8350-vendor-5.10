@@ -2,9 +2,10 @@ Qualification status: android12-5.10
 =====================================
 
 Kernel release: 5.10.272-android12-9-g4c7c54d52825
-Boot image: boot12diag3 (5.10.272, clean instrumented build)
-Vendor boot: vendor_boot12clean28.img
-  sha256 73c5571a649651a205c86cacb98729176e778927acb947c1bbb2e1db7ad53022
+Boot image: boot12clean30.img (5.10.272, clean build)
+  sha256 e9046ac0303c520376c754a7daad04cb00e1170ea4363c048e06a73978ae0fff
+Vendor boot: vendor_boot12clean30.img
+  sha256 f224de04f882571e9694121726bbf71d7a68a8496e2839826409bf163416bd06
 
 Qualified on board 43666bad
 ---------------------------
@@ -13,7 +14,13 @@ Qualified on board 43666bad
 * UART console is interactive (shell uid 2000) and reports
   sys.boot_completed=1.
 * Touch: ST FTS probe creates /dev/input/event2 and the 1440x2880
-  multi-touch device.
+  multi-touch device.  The host interrupt state is tracked explicitly and
+  a five-second watchdog power-cycles and reinitialises the controller if
+  an event worker leaves the interrupt disabled.  Injecting that stalled
+  state through the driver test attribute produces
+  "IRQ stalled for 5944 ms, recovering" and restores a working interrupt.
+  Unbind and rebind complete without the former duplicate touch_aoi node,
+  and the input device is recreated.
 * Battery: qti_battery_charger reports usb/online=1 immediately after a
   cold boot with VBUS present; Android reports AC powered and the status
   bar shows the charging indicator without re-plugging the cable.
@@ -28,9 +35,17 @@ Qualified on board 43666bad
   threads select AUDIO_DEVICE_OUT_SPEAKER.
 * Camera: AOSP Camera2 preview is live and still capture succeeds.
   The last qualified capture is
-  /sdcard/DCIM/Camera/IMG_20261213_072636.jpg (6078632 bytes).
-* USB0: mtp/diag/adb composite works. USB1: the a800000 DWC3 host
+  /sdcard/DCIM/Camera/IMG_20261213_091104.jpg (5761929 bytes,
+  3000x4000).
+* USB0: mtp/diag/adb composite works and Windows enumerates the WPD
+  device as "Lahaina for arm64".  A file copied to Download over MTP is
+  visible from Android with the same SHA-256, and copying it back to the
+  host reproduces the same digest.  USB1: the a800000 DWC3 host
   controller binds xhci-hcd.0.auto and exposes three root hubs.
+* RTC: after a full EPM power loss the time service restores the last
+  saved epoch from /data/adb/mtp_time/epoch instead of starting at 1970;
+  the observed drift is bounded by the 30-second save interval.  The
+  PMIC RTC itself is not writable by the AP on this board.
 
 Camera bring-up summary
 -----------------------
@@ -51,5 +66,5 @@ Artifacts
 ---------
 The verification logs, screenshots, captured photo and UART boot log are
 stored in the shared work directory under work12:
-clean28_boot.bin, clean28_statusbar.png, clean28_cam1.png,
-IMG_20261213_072636.jpg and clean28_verify.txt.
+clean30_boot.bin, clean30_cam1b.png, IMG_20261213_091104.jpg,
+mtp_probe_clean30.txt and pulltest/mtp_probe_clean30.txt.
