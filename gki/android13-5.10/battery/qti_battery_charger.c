@@ -1156,6 +1156,18 @@ static int usb_psy_get_prop(struct power_supply *psy,
 	if (prop == POWER_SUPPLY_PROP_TEMP)
 		pval->intval = DIV_ROUND_CLOSEST((int)pval->intval, 10);
 
+	/*
+	 * Some charger firmware revisions do not latch the USB online state
+	 * when VBUS is already present during boot. Report the port as online
+	 * based on the measured VBUS voltage so that the USB power supply and
+	 * the charging indicator stay consistent with the connected cable.
+	 */
+	if (prop == POWER_SUPPLY_PROP_ONLINE && !pval->intval) {
+		rc = read_property_id(bcdev, pst, USB_VOLT_NOW);
+		if (!rc && pst->prop[USB_VOLT_NOW] >= 4000000)
+			pval->intval = 1;
+	}
+
 	return 0;
 }
 
