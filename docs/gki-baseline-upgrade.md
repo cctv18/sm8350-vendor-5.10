@@ -346,6 +346,35 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
 - 验收：主机写入与读回的文件 SHA-256 均与源文件一致；Android 侧
   `/sdcard/Download/...` 可见；重启和 USB 重枚举后仍可复制。
 
+### 7.2 双口独立配置：被控端口与 5 项连接模式
+- Lahaina 的两个 DWC3 能力不同：`a600000.dwc3` 是调试口，仅注册为固定外设（没有
+  `usb_role` class），`a800000.dwc3` 带 `usb-role-switch`，可 host/device 切换。
+  UI/脚本判断“当前被控口”必须以 `/config/usb_gadget/g1/UDC` 为准：
+  `a600000.dwc3`→USB0，`a800000.dwc3`→USB1。不要去读
+  `/sys/class/usb_role/a600000.dwc3-role-switch/role`（节点不存在，读空会让
+  device_port=none、UI 无选中项、通知误报“无被控端口”）。
+- 5 项连接模式（MTP/PTP/MIDI/USB 网络共享/不传输）属于“被控模式”，不是固定属于
+  USB0。组合映射：MTP=`mtp,diag,adb`(903A)、PTP=`ptp,adb`(4EE6)、
+  MIDI=`midi,adb`(4EE9)、RNDIS=`rndis,diag,adb`(902D)、不传输=`diag,adb`(901D)。
+- MTP/RNDIS/不传输由 init.qcom.usb.rc 的完整 composition 处理，写
+  `sys.usb.config`；PTP/MIDI 由 vendor USB HAL 生成 PID，调用
+  `svc usb setFunctions ptp|midi`，不要带 adb 列表。切换前把
+  `vendor.usb.controller`/`sys.usb.controller` 指向实际 device UDC；切换后验证
+  `sys.usb.state` 与主机 PID。
+- Windows 的 RNDIS 驱动 `rndiscmp.inf` 只匹配 `USB\Class_EF&SubClass_04&Prot_01`
+  或 `USB\MS_COMP_RNDIS&MS_SUBCOMP_5162001`。5.10 默认 f_rndis 暴露裸
+  `MS_COMP_RNDIS` 会 error 28；需把 IAD 改为 EF/04/01（`usb_f_rndis_ef.ko`）并在
+  `os_desc/interface.rndis` 写 compatible_id=RNDIS、sub_compatible_id=5162001。
+- RNDIS 起来后 dnsmasq 可能晚于 Windows 首次 DHCP：在 tether_on 末尾做一次
+  `usb0 down/up` 触发主机重新 DHCP，主机应拿到 192.168.220.x、能 ping
+  192.168.220.38。
+- UI 必须“选择即生效”（无“应用”按钮），两个端口选项顺序统一为“设备→主机”，
+  删除无效的“系统 USB 设置”入口；切换完成后 3–15 s 内刷新状态，否则脚本已生效
+  但界面仍显示旧值。
+- 部署脚本必须保持 LF：Windows 编辑器把 service.d 脚本写成 CRLF 时，Magisk
+  开机执行 `sh` 会在首行报语法错误、ADB/MTP/diag 全部不 bind，且无明显提示。
+  每次更新后 `sh -n`、`sha256sum` 比对，并在重启后验证 `sys.usb.state`。
+
 ## 8. 蓝牙（btpower / geni serial / firmware）
 
 - 5.10 需要 `btpower`/`rfkill` 与 `msm_geni_serial` 的 tty 节点；工厂 DT 的
