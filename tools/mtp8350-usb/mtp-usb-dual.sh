@@ -132,7 +132,11 @@ wait_state() {
 }
 
 ensure_rndis() {
-    if ! lsmod 2>/dev/null | grep -q '^usb_f_rndis '; then
+    # CONFIG_USB_F_RNDIS may be built into the kernel (android12-5.10) or
+    # supplied as a module (android13-5.10).  A built-in function has a
+    # /sys/module entry but no /proc/modules line, so test both.
+    if [ ! -d /sys/module/usb_f_rndis ] &&
+       ! lsmod 2>/dev/null | grep -q '^usb_f_rndis '; then
         ko=""
         for c in /data/adb/modules/mtp8350_usb_dual/usb_f_rndis.ko \
                  /data/adb/modules/mtp8350_usb_rndis/usb_f_rndis.ko \
@@ -142,7 +146,8 @@ ensure_rndis() {
         done
         [ -n "$ko" ] && insmod "$ko" 2>>"$LOG"
     fi
-    lsmod 2>/dev/null | grep -q '^usb_f_rndis ' || return 1
+    [ -d /sys/module/usb_f_rndis ] ||
+        lsmod 2>/dev/null | grep -q '^usb_f_rndis ' || return 1
 
     [ "$(getprop vendor.usb.rndis.func.name)" = "rndis" ] ||
         setprop vendor.usb.rndis.func.name rndis

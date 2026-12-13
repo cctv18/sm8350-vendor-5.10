@@ -9,7 +9,8 @@ log() { echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null; }
 setprop vendor.usb.use_ffs_mtp 1
 setprop vendor.usb.rndis.func.name rndis
 
-if ! grep -q '^usb_f_rndis ' /proc/modules 2>/dev/null; then
+if [ ! -d /sys/module/usb_f_rndis ] &&
+   [ -f "$MODDIR/usb_f_rndis.ko" ]; then
     insmod "$MODDIR/usb_f_rndis.ko" 2>>"$LOG"
     log "insmod usb_f_rndis rc=$?"
 fi
