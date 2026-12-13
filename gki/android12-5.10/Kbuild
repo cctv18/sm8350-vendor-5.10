@@ -5,3 +5,6 @@ obj-m += services/
 obj-m += audio/
 obj-m += gpu/ adsprpc/ sensors_ssc/ sharedmem/ mdt/ phy-ufs/ regulator/ cx-ipeak/
 obj-m += socinfo/ msm_rng/ msm_ion/ qfprom/ aop_qmp_clk/ sdhci_msm/
+obj-m += battery/ btpower/ gpi-stub/ touch/ clk-lahaina/ i2c-geni/ pm8008/ rpmh-lahaina/
+obj-m += synx/src/ cvp/
+obj-m += gsi/gpi/ gsi/msm-geni-se/ gsi/i2c-msm-geni/
