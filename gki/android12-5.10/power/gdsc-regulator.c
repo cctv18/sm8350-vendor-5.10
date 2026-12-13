@@ -390,41 +390,11 @@ static int gdsc_enable(struct regulator_dev *rdev)
 	return ret;
 }
 
-/* Hold a public consumer vote while touching parent-clocked registers. */
-static int gdsc_parent_get(struct regulator_dev *rdev)
-{
-	int ret;
-
-	if (!rdev->supply)
-		return 0;
-
-	ret = regulator_is_enabled(rdev->supply);
-	if (ret <= 0)
-		return ret ? ret : -EIO;
-
-	return regulator_enable(rdev->supply);
-}
-
-static int gdsc_parent_put(struct regulator_dev *rdev, int ret)
-{
-	int err;
-
-	if (!rdev->supply)
-		return ret;
-
-	err = regulator_disable(rdev->supply);
-	return ret ? ret : err;
-}
-
 static int gdsc_disable(struct regulator_dev *rdev)
 {
 	struct gdsc *sc = rdev_get_drvdata(rdev);
 	uint32_t regval;
 	int i, ret = 0;
-
-	ret = gdsc_parent_get(rdev);
-	if (ret)
-		return ret;
 
 	if (sc->force_root_en) {
 		clk_prepare_enable(sc->clocks[sc->root_clk_idx]);
@@ -500,7 +470,7 @@ static int gdsc_disable(struct regulator_dev *rdev)
 
 	sc->is_gdsc_enabled = false;
 
-	return gdsc_parent_put(rdev, ret);
+	return ret;
 }
 
 static int gdsc_init_hw_ctrl_mode(struct gdsc *sc)
@@ -552,10 +522,6 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 
 		return ret;
 	}
-
-	ret = gdsc_parent_get(rdev);
-	if (ret)
-		return ret;
 
 	ret = regmap_read(sc->regmap, REG_OFFSET, &regval);
 	if (ret < 0)
@@ -617,7 +583,7 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 	}
 
 done:
-	return gdsc_parent_put(rdev, ret);
+	return ret;
 }
 
 static struct regulator_ops gdsc_ops = {
