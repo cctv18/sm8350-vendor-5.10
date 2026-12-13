@@ -37,3 +37,42 @@ Verification:
 
 mtp-usb-manager.sh is an optional diagnostic/recovery helper.  It is not
 required on a healthy boot.
+
+Dual-USB settings app and function switching
+--------------------------------------------
+
+The vendor userspace exposes two DWC3 controllers with different
+capabilities: a600000.dwc3 is the debug port and registers as a fixed
+peripheral, while a800000.dwc3 provides a usb-role-switch for OTG
+host/device operation.  mtp-usb-dual.sh treats the configfs UDC binding
+as the authoritative "controlled port" indicator, because a600000 has
+no usb_role node.
+
+The Android app under app/ is a small priv-app that exposes both port
+roles and the five connection modes (MTP, PTP, MIDI, RNDIS tethering,
+no data transfer).  Selection applies immediately; there is no Apply
+button and no link to the system USB settings.  The status service
+keeps a notification in sync with the kernel state.
+
+Composition rules:
+
+  * MTP       -> mtp,diag,adb     (903A)
+  * PTP       -> ptp,adb          (4EE6)  via svc usb setFunctions ptp
+  * MIDI      -> midi,adb         (4EE9)  via svc usb setFunctions midi
+  * RNDIS     -> rndis,diag,adb   (902D)
+  * No data   -> diag,adb         (901D)
+
+RNDIS uses an IAD with Class EF/SubClass 04/Protocol 01 and
+sub_compatible_id 5162001 so that the Windows rndiscmp.inf driver
+binds.  tether_on brings up usb0 at 192.168.220.38, starts dnsmasq and
+bounces the link once so the host repeats DHCP.
+
+Build the app against an Android 11 android.jar with aapt2, javac,
+d8, zipalign and apksigner.  The Magisk module in
+magisk/mtp8350_usb_dual/ installs the APK as a priv-app, copies the
+scripts to /data/adb and loads usb_f_rndis.ko (built from the kernel
+tree) before init builds the gadget.
+
+Keep every deployed shell script LF-only.  A CRLF copy in
+/data/adb/service.d makes sh fail before the first command, which
+silently disables MTP/ADB/diag persistence.
