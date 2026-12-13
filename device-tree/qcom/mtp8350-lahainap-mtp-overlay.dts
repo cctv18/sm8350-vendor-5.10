@@ -7897,6 +7897,18 @@
 				pinctrl-0 = <0x70 0xffffffff 0x71>;
 				phandle = <0x75>;
 			};
+			usb2_vbus_boost_reg {
+				compatible = "regulator-fixed";
+				regulator-name = "usb2_vbus_boost_vreg";
+				regulator-min-microvolt = <0x4c4b40>;
+				regulator-max-microvolt = <0x4c4b40>;
+				startup-delay-us = <0xfa0>;
+				enable-active-high;
+				gpio = <0x6f 0x08 0x00>;
+				pinctrl-names = "default";
+				pinctrl-0 = <0x71>;
+				phandle = <0x131>;
+			};
 		};
 	};
 
@@ -8038,6 +8050,11 @@
 
 		__overlay__ {
 			extcon = <0x75>;
+			vbus-supply = <0x131>;
+
+			dwc3@a800000 {
+				maximum-speed = "high-speed";
+			};
 		};
 	};
 
