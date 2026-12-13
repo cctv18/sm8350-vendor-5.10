@@ -1,6 +1,6 @@
 ---
 name: gki-baseline-upgrade
-description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基线升级到 GKI 2.0 各版本（5.10/5.15/6.1/6.6/6.12/6.18）的驱动与板级适配方法：显示、相机、USB、蓝牙、WiFi、RTC、时钟/SMMU/存储 provider，源码组织、ABI/vermagic、打包刷写与实机验证；供其他机型和其他 GKI 版本逐步补充。
+description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基线升级到 GKI 2.0 各版本（5.10/5.15/6.1/6.6/6.12/6.18）的驱动与板级适配方法：显示、相机、音频、USB、蓝牙、WiFi、RTC、时钟/SMMU/存储 provider，源码组织、ABI/vermagic、打包刷写与实机验证；供其他机型和其他 GKI 版本逐步补充。
 ---
 
 # GKI 基线升级手册（MTP8350 / Lahaina）
@@ -12,7 +12,8 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
 ## 1. 适用范围与源码布局
 
 - 目标机型：MTP8350 / SM8350 LahainaP，Android 11 userspace，vendor 分区只读（dm-verity）。
-- 已验证主线：android13-5.10（5.10.272），display/camera/USB/BT/WiFi/RTC 全部实机通过。
+- 已验证主线：android13-5.10（5.10.272），display/camera/audio/USB/BT/WiFi/RTC
+  全部实机通过。
 - 参考源（只读）：
   - 工厂 5.4 BSP：`BSP/LA.UM.9.14.r1/LINUX/android/vendor/qcom/proprietary`
   - 相机 BSP：`BSP-8650/CAMERA.LA.4.0/buildpath0/...`
@@ -107,6 +108,31 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
   PHY calibrate 才能过 HCE。
 - 新版本 provider 子集至少包含：clk、rpmh、pmic(regulator/rtc/typec)、pinctrl、geni、
   phy、storage(ufs/smmu/ice)、pil、glink、smem/smp2p、tsens、usb。
+
+### 4.6 GENI GSI 串口/I2C 栈（5.10 android12）
+- 现象：GENI I2C 控制器不注册，`GENI_IF_DISABLE_RO` bit0 恒为 1，寄存器 FIFO 路径被硬件关闭；
+  UART 只有内核 earlycon，没有 `/dev/ttyHS0`。
+- 根因：Lahaina 的 GENI 实例由 GSI DMA 引擎承载，5.10 默认的 qcom-geni-se FIFO 驱动
+  不适用于该硬件；必须使用 vendor 的 gpi + msm-geni-se + i2c-msm-geni + msm_geni_serial。
+- 修法：从 android13 树平移 gpi/msm-geni-se/i2c-msm-geni/msm_geni_serial；模块文件名
+  保持旧 modules.load 期望的名字（msm_geni_se.ko、i2c_msm_geni.ko 等）；从第一阶段
+  boot ramdisk 的 modules.load 删除旧 qcom-geni-se/qcom_geni_serial，避免 duplicate symbol。
+- 判据：`/dev/ttyHS0` 出现、884000/990000/a94000.i2c 三个适配器注册、FTS 触摸 probe 成功。
+
+### 4.7 GDSC regulator 的父级投票不能放在 regulator ops 内
+- 现象：系统运行一段时间（尤其相机/GPU 空闲掉电）后整机 UI 卡死，屏幕与按键
+  无响应；`ps -A -o pid,stat,comm` 可见 surfaceflinger 处于 `D` 状态，栈为
+  `arm_smmu_map_sg -> pm_runtime_resume -> rpm_resume`；同时 btpower、camera、
+  display composer、kgsl workqueue 多个线程都堵在 `regulator_lock_dependent`。
+- 根因：regulator core 的 `_regulator_enable/_disable` 已经在
+  `regulator_lock_dependent()` 的 ww_mutex 上下文里递归处理 `rdev->supply`；
+  若 GDSC regulator 的 `.enable/.disable/.set_mode` 回调里再调用
+  `regulator_enable(rdev->supply)`/`regulator_disable(rdev->supply)`，会以新的
+  ww_acquire_ctx 重入同一 regulator 锁域，触发自死锁并长期占住全局 regulator 锁。
+- 修法：删除 GDSC ops 内的 `gdsc_parent_get()/gdsc_parent_put()`，父级供电完全交给
+  regulator core；不能在 regulator 回调里操作同一 supply。
+- 判据：冷启动后反复开关相机 20 次、亮灭屏与 GPU 空闲掉电后，surfaceflinger 不再
+  进入 `D` 状态，`regulator_lock_dependent` 无长期等待者。
 
 ## 5. 显示（display-r5 / drm-msm）
 
@@ -259,6 +285,28 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
   验收时避免“闪光灯开+快速切换+对焦+快门”叠加，并保留 provider 自动重启兜底。
 - 不要为了绕过 CFI 去改内核 UAPI 或强制关 CFI。
 
+### 6.13 synx bind ops 与 CVP provider SIGABRT
+- 现象：相机预览打开瞬间 camera provider 在 `CVPNode::ExecuteProcessRequest` 报错并
+  `SignalRecoveryCondition` → SIGABRT，随后 adb 掉线/系统卡死。
+- 根因：camera.ko 编译时未定义 `CONFIG_MSM_GLOBAL_SYNX`，`cam_sync_probe()` 没有调用
+  `cam_sync_register_synx_bind_ops()`；synx 的 `bind_vtbl[SYNX_TYPE_CSL]` 为空，
+  `synx_bind()` 返回 `invalid bind ops for 0`，CVP 会话创建失败后 provider 自杀。
+- 修法：camera.ko 的 KCFLAGS 增加 `-DCONFIG_MSM_GLOBAL_SYNX=1` 和 synx-port 的 include
+  路径；`KBUILD_EXTRA_SYMBOLS` 同时包含 synx 与 leds-qti-flash 的 Module.symvers；
+  启动时先加载 synx-driver.ko 再加载 camera.ko，并把 `camera.ko: synx-driver.ko` 写进
+  modules.dep。
+- 判据：Camera2 预览出图、拍照文件写入 DCIM、dmesg 无 `invalid bind ops`、无 CVP abort。
+
+### 6.14 CSIPHY lane 统计、CPHY 速率与 sensor MCLK
+- lane 统计：5.10 CSIPHY 按 lane group 累加时容易只保留最后一组，导致 lane_cnt 偏小；
+  应按所有 active lane 求和。IMX586 实测 lane_assign=0x210 → lane_mask=0x7、
+  lane_enable=0x2a、lane_cnt=3。
+- CPHY：5.10 缺少 per-lane data-rate 表；从 android13/5.4 平移后，
+  data_rate=1914500000 应命中 BW=4332000000 的 table[0]。
+- MCLK：DT 的 `clk_rate` 往往只填 `CAM_NOMINAL_VOTE`，`cam_sensor_util.c` 的
+  SENSOR_MCLK 分支必须回退到 nominal vote；否则请求 24 MHz 实际仍是 19.2 MHz，
+  sensor 无 SOF、CRM 一直 Skip Frame。
+- 判据：打开相机时 `cam_cc_mclk0_clk_src` 为 24 MHz，CSID2 有 SOF，预览出图。
 ## 7. USB（dwc3-msm / gadget / diag）
 
 - 5.10 GKI 只有 `qcom,dwc3`/sdm845 兼容，工厂 DTB 是 `qcom,dwc-usb3-msm`；需要 vendor
@@ -268,12 +316,35 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
 - xHCI：5.10 的 `xhci-plat` 对 `dma_mask/coherent` 要求更严，补 `xhci DMA ops`
   兼容（提交 `usb: xhci: add DMA ops compatibility for dwc3-msm`）。
 - gadget 组合：`mtp,diag,adb` 对应 PID 0x903A，`mtp,adb` 只有 0x4EE2 且无 diag；
-  framework 切 MTP 时会写 `mtp,adb`，需要在 boot_completed 后用 service.d 脚本做一次
-  原子 rebind（解绑 UDC → 清 f1..f9 → 0x05C6/0x903A → ffs.mtp/ffs.diag/ffs.adb →
-  重新绑 UDC → 回填 sys.usb.config/state），并加冷却避免与 framework 竞态。
-- 不要直接改 `/vendor`（dm-verity 只读）；持久化放 `/data/adb/service.d`。
+  framework 切 MTP 时会写 `mtp,adb`。不要在 boot_completed 后做“解绑 UDC → 清
+  f1..f9 → 重设 0x05C6/0x903A → 重新绑 UDC”的原子 rebind：这会让主机看到两次
+  枚举，Windows 每次都记 WPD-MTPClassDriver 1006，MTP/adb/diag 还可能全部下线。
+- 正确做法（单次枚举）：保持 `persist.vendor.usb.controller.default=none`，让 init
+  只建 ffs 链接而不 attach；等 `sys.boot_completed=1`、system_server 已打开 MTP
+  ep0、`sys.usb.config` 连续 10 s 稳定后，再发布真实 controller 并只写一次 UDC。
+  正常路径绝不 unbind；只有 attach 失败才允许一次受控 rearm。参考实现见
+  `tools/mtp8350-usb/00-mtp-usb-init.sh`。
+- 不要直接改 `/vendor`（dm-verity 只读）；持久化放 `/data/adb/service.d` 或
+  vendor init service。脚本必须幂等：Magisk 可能把 service.d 启动两次，用
+  mkdir 锁和 boot_id 校验避免并发 attach。
 - 验收：`sys.usb.state=mtp,diag,adb`；主机同时枚举 WPD + diag 903A(MI_01) + ADB；
   `svc usb setFunctions ptp` 正常且 guard 不误触发；重启后自动恢复。
+
+### 7.1 MTP 文件传输必须做双向实测
+
+- 只看到设备管理器里的 WPD 或“Lahaina for arm64”不等于 MTP 可用；枚举成功但
+  文件操作失败时，问题通常在 gadget 重新绑定、MTP responder 或 host 侧 WPD
+  缓存，而不是 USB 控制器本身。
+- Windows 侧用 Shell COM 做真实复制，不要依赖资源管理器人工观察：
+  `Shell.Application.Namespace(17)` 找到设备，进入
+  `内部共享存储空间/Download`，`CopyHere($item, 16)` 写入，等待 5 s 后用
+  `adb shell sha256sum` 对比主机文件摘要。
+- 反向复制用 `CopyHere($item, 0)` 并等待 15–20 s；MTP 枚举与传输都是异步的，
+  flags=16 在部分 Windows 版本上会静默不落地。
+- 模式切换后必须重复一次双向复制；`svc usb setFunctions` 只接受单个 function
+  （mtp/ptp/rndis/midi），带 `adb` 的复合列表会失败，测试时不要因此误判 MTP。
+- 验收：主机写入与读回的文件 SHA-256 均与源文件一致；Android 侧
+  `/sdcard/Download/...` 可见；重启和 USB 重枚举后仍可复制。
 
 ## 8. 蓝牙（btpower / geni serial / firmware）
 
@@ -293,16 +364,38 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
 - 验收：`/dev/wlan` 存在、`wlan0` 起来、连接 5 GHz AP、`ping` 网关与公网 0% 丢包；
   冷启动后自动连接（`WifiManager` 保存的网络）。
 
-## 10. RTC 与系统时间
+## 10. 电源、充电与 RTC 时间
 
 - 硬件是 PMK8350 RTC（`/dev/rtc0`，`rtc-pm8xxx` 驱动正常），但 RTC 寄存器可能由其他
   EE 持有，APPS 写会被 SPMI arbiter 拒绝（EPERM）。不要用强制放开所有权的补丁：
   网络对时/AlarmManager 写 RTC 时会触发 PMIC 复位（表现为无操作自动重启）。
 - 安全方案：`/data/adb/mtp_time/epoch` + Magisk `service.d/99-mtp-time.sh`，
   开机早期 restore、运行期每 30 s 保存；完全断电后恢复到最后保存点（允许几十秒偏差）。
+- 先确认绝对时间，不要只看“重启后 epoch 能恢复”。若 epoch 是在错误时钟下写入的，
+  每次冷启动都会忠实地恢复同一个错误值（实测出现过整机比主机慢 7200 s，而脚本
+  仍显示 restore 成功）。判据是冷启动后 `date +%s` 与主机 epoch 的差值，正常应
+  小于一个保存周期加断电/启动时间；发现固定偏移时同时重写 `epoch` 与 `epoch.bak`，
+  等至少一个保存周期后再断电验证。
+- `/sys/class/rtc/rtc0/date` 可能是 1970-01-01，说明 AP 侧没有可用的电池 RTC；
+  此时 epoch 文件就是唯一的绝对时间源。`date "@<epoch>"` 在 root shell 可用，
+  不要把 `INTERVAL` 设得比循环 `sleep` 大，否则实际保存周期会被 sleep 拖长。
 - 若确认 SPMI 所有权允许，可在 `rtc@6100` 加 `allow-set-time` 后验证 `hwclock -w`；
   任何情况下先验证不会复位。
 - 验收：完全断电冷启动后 `date` 恢复到最近保存时间；`hwclock -w` 不触发重启。
+
+### 10.1 充电状态：开机时 VBUS 已在位但 USB online 未锁存
+- 现象：冷启动时 USB 线一直插着，`/sys/class/power_supply/usb/online=0`，
+  `dumpsys battery` 无 AC powered，状态栏不显示充电图标；重新插拔后又正常。
+- 根因：部分 charger 固件在开机时不会锁存 USB online，第一次属性读取还可能超时
+  （`battery_chg_write: Error, timed out sending message`），但 `USB_VOLT_NOW` 已能读到
+  5 V 左右。
+- 修法：`qti_battery_charger.c` 的 `usb_psy_get_prop()` 在 ONLINE 为 0 时回退读取
+  `USB_VOLT_NOW`，≥4,000,000 µV 则返回 online=1；不要依赖 charger 固件主动上报。
+- 判据：EPM 冷启动（VBUS 从 0→1，不再插拔）后 `usb/online=1`、`dumpsys battery`
+  AC powered=true、状态栏电池图标带充电闪电。
+- 注意：此固件对 CDP 的 `POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT` 写入会返回
+  `rc=516`/超时，ICL 由固件内部策略管理；不要为了让电流为正而反复强写 ICL。
+  100% 满电时 charger 终止、fuel gauge 报 Discharging 属正常终止状态。
 
 ## 11. 音频、传感器、GPU 等杂项
 
@@ -314,17 +407,86 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
 - 传感器：SSC/SEE 依赖 `sensors.ssc.so` 与 adsprpc；先确保 adsprpc probe，再看
   `sns_client` 是否注册。
 
+### 11.1 触摸（st_fts）IRQ 卡死与卸载路径
+
+- 现象：屏幕触摸突然无事件，音量/电源键仍有效；`/dev/input/event2` 仍存在，
+  `dumpsys input` 显示设备 enabled，FTS 仍报告 SenseON，但 `/proc/interrupts`
+  中 fts 计数长时间不增长，I2C adapter 处于 runtime suspended。
+- 先用只读命令区分“芯片坏”与“host IRQ 被关”：
+  `cat /sys/bus/i2c/devices/0-0049/fts_appid`、`fts_mode_active`、
+  `fts_strength_frame`（先 `echo 1 > .../fts_strength_frame`）。若 strength frame
+  能返回真实互容数据，说明 I2C 与固件仍活，问题在 host IRQ 状态机或 event work。
+- 根因通常不是单点：`fts_interrupt_handler()` 先 `disable_irq_nosync()` 再
+  `queue_work()`，只有 event work 末尾才 `enable_irq()`；worker 丢失、I2C 重试、
+  suspend/resume 竞态都会让 IRQ 永久保持 disabled。原驱动还没有幂等的
+  enable/disable 计数，容易 unbalanced。
+- 修法：用 `test_and_set_bit/test_and_clear_bit` 跟踪 host IRQ 状态，封装
+  `fts_irq_disable_nosync/sync` 与 `fts_irq_enable`；`fts_irq_enable()` 在
+  `resume_bit==0` 或 `sensor_sleep==true` 时不得重新打开。增加 2 s 周期的
+  delayed work，IRQ 持续 disabled 超过 5 s 时先强制 enable，再
+  `fts_system_reset()`；失败则 `fts_chip_powercycle()` 后重试 reset、
+  `fts_mode_handler(info, 1)` 与 `fts_enableInterrupt()`。
+- 卸载路径同样会制造“重启/无法再次 probe”的假象：`fts_remove()` 里
+  `drm_panel_notifier_register()` 应为 `drm_panel_notifier_unregister()`；
+  `device_destroy(class, DCHIP_ID_0)` 会误删同 dev_t 的第一个设备，留下
+  `touch_aoi`，再次 bind 报 `sysfs: cannot create duplicate filename`。改为按
+  `info->aoi_dev/aoi_cmd_dev/test_cmd_dev/i2c_cmd_dev` 指针逐个
+  `device_unregister()`，再 `class_destroy()` 并把全局 class 置 NULL。
+- `fts_chip_powercycle()` 与 `fts_chip_powercycle2()` 的稳压器使能顺序要按
+  AVDD(bus) 先、DVDD(pwr) 后；原代码把 `pwr_reg` 条件套在 `bus_reg` 上，实际
+  可能只使能一路。
+- 验证：通过 DRIVER_TEST 的 `fts_irq_test` 写入 1 注入 IRQ disabled，等待 8 s，
+  应看到 `IRQ stalled for ... ms, recovering`，状态回到 `disabled=0`，IRQ 计数
+  继续增长；再执行 i2c driver `unbind`/`bind`，`/dev/input/event2` 与
+  `/sys/class/fts` 均应重建且无 duplicate 报错。
+- 注意：修复 `fts_remove()` 前不要用 `rmmod st_fts` 作为恢复手段；旧卸载路径
+  可能直接触发整机重启。
+
+### 11.2 音频采集：板载 DMIC 通道与 HAL mixer_paths
+
+- 现象：扬声器 FTM 用例正常，DAPM 里 AMIC1/ADC1/MIC BIAS1/TX SWR_INPUT 全部 On，
+  但 HAL `AudioRecord(MIC)` 和 `tinycap` 的 PCM 近似全零（peak≈2，rms≈0.7）。
+- 先做通道矩阵，不要假设“内置麦克风=AMIC1”。在 Lahaina 上用 tinymix 把
+  `TX SMIC MUX` 依次切到 SWR_MIC0..3，分别 tinycap 2 s；本板实测：
+  dmic1/SWR_MIC0 peak 14、dmic2/SWR_MIC1 peak 19、dmic3/SWR_MIC2 peak 25345、
+  dmic4/SWR_MIC3 peak 13。真正接线的是 DMIC3：SWR_MIC2 → TX SMIC MUX2 → TX DEC2。
+- 根因在 HAL 配置而不是 codec 驱动：`/vendor/etc/audio/sku_lahaina/mixer_paths*.xml`
+  把 `handset-mic` 映射到 `dmic1`（板上未贴片）。把该 path 改为 `dmic3` 后，
+  AudioRecord 从 peak 337/rms 49 变为 peak 22936/rms 5173。
+- 同一份 XML 在 vendor 镜像里可能有两份：`/vendor/etc/audio/sku_lahaina/` 是正常
+  加载路径，`/vendor/etc/` 是 fallback；两处都要改，并重启 vendor.audio-hal 与
+  audioserver 后复测。dm-verity 镜像不要原地改，用 Magisk overlay 或重建 vendor
+  镜像；overlay 目录是 f2fs，post-fs-data 时 `/vendor` 可能尚未挂载，需要
+  post-fs-data + service 两段兜底。
+- 机器驱动侧还有一条独立条件：`msm_asoc_machine_probe()` 不能把
+  `card->of_dapm_routes` 整表清零。保留该表，在 card 注册后逐条
+  `snd_soc_dapm_add_routes(&card->dapm, &route[i], 1)`，缺失的可选 widget 单条
+  失败即跳过；本板日志为 `added 64 of 65 optional OF DAPM routes`，缺的只是
+  `PCM_OUT → HAP_IN`（无 haptics）。否则 TX SWR_INPUT ← WCD_TX_OUTPUT 桥接路由
+  不存在，模拟侧永远不会闭合。
+- 验收：FTM `mm-audio-ftm -tc 52` 输出 `test 52 success`（需先停 audioserver/
+  audio-hal，否则 PCM busy）；HAL 采集 peak>5000、rms>1000；播放 1 kHz 立体声的
+  同时采集能在 1000 Hz 看到谱峰。参考配置与说明在 `tools/mtp8350-audio/`。
+
 ## 12. 实机验证清单（每版本一次，单版本上机）
 
 1. 冷启动：EPM `devicePower 0→1`，UART 抓完整日志；确认无 900E/panic/bootloop。
 2. 70 s 内 UART shell + ADB 同时可用；`uname -r` 为目标版本。
-3. `sys.boot_completed=1`；`sys.usb.state=mtp,diag,adb`；主机枚举三接口。
-4. WiFi 连接、网关/公网 ping；BT enabled/ON；电池 USB powered/status=3。
+3. `sys.boot_completed=1`；`sys.usb.state=mtp,diag,adb`；UDC 为 configured 且
+   每次启动只 attach 一次；主机同时枚举 WPD/diag 903A MI_01/ADB 903A MI_02，
+   WPD 事件无 1006/1007/1008；MTP 双向复制并比对 SHA-256。
+4. WiFi 连接、网关/公网 ping；BT enabled/ON 且 `Discovering: true`（射频环境无
+   广播设备时记录 GATT scan 计数，不要伪称扫到设备）；电池 USB powered，
+   100% 满电时 status=3/Discharging 属正常终止。
 5. 相机：`dumpsys media.camera` 5 devices；前后摄预览/拍照；后摄点按 AF 闭环；
    20 轮切换 + 点按 + 快门 provider PID 不变。
-6. 时间：`date` 正确；完全断电后 epoch 恢复；RTC 不强写。
-7. 回滚：恢复原 boot/vendor_boot/dtbo，确认基线行为一致；记录三分区 sha256。
-8. 证据：UART 日志、dmesg、logcat、截图/照片、tombstone（如有）、命令与退出码。
+6. 时间：`date +%s` 与主机 epoch 的差值小于保存周期；完全断电后 epoch 恢复且
+   绝对时间不出现固定偏移；RTC 不强写。
+7. 触摸：`/dev/input/event2` 存在，`fts_strength_frame` 返回真实数据；注入
+   IRQ disabled 后 watchdog 能在 5–8 s 内恢复；unbind/bind 不产生 duplicate
+   节点；连续亮灭屏/相机切换后触摸仍可用。
+8. 回滚：恢复原 boot/vendor_boot/dtbo，确认基线行为一致；记录三分区 sha256。
+9. 证据：UART 日志、dmesg、logcat、截图/照片、tombstone（如有）、命令与退出码。
 
 ## 13. 多版本升级策略（5.15 / 6.1 / 6.6 / 6.12 / 6.18）
 
@@ -347,3 +509,4 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
   `README`/`BUILD`/`VERIFICATION`/`SHA256`。
 - 交付打包包含 kernel.git 与 vendor（含 device-tree），
   两者各有 8 个同名分支。
+
