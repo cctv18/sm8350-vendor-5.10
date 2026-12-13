@@ -3,24 +3,29 @@ MTP8350 wall-clock persistence
 
 The PMK8350 RTC is present and rtc-pm8xxx binds /dev/rtc0, but the RTC
 registers are owned by another SPMI execution environment.  APPS writes
-are rejected, and forcing them through the arbiter resets the PMIC.  The
-Qualcomm time daemon keeps ats_* files under /mnt/vendor/persist/time and
-restores them on warm reboot, but a full power loss can still fall back to
-the build date.
+are rejected, and forcing them through the arbiter resets the PMIC.  On
+this board /sys/class/rtc/rtc0/date reads 1970-01-01, so the AP has no
+usable battery-backed clock at all.
 
-99-mtp-time.sh closes that gap with an epoch file on /data:
+The fallback keeps an epoch file on /data:
 
-  * at service start it restores the saved epoch if the current clock is
-    older than the saved value;
-  * while the system runs it writes the current epoch every 30 seconds;
+  * 99-mtp-time-restore.sh runs from post-fs-data.d, adds the elapsed
+    boot time, and restores the clock before the late_start services;
+  * 99-mtp-time.sh runs from service.d, keeps a backup, re-applies the
+    saved value if the clock jumps backwards, and saves every 30 s;
   * values below 2024-01-01 are ignored so the build-time fallback is
     never persisted.
 
+A full power cycle cannot know how long the board was unpowered.  The
+restored time is therefore the last saved epoch plus the elapsed boot
+time; with a 30 s save interval and a short power cut the residual error
+is normally under one minute.  Network time correction (NITZ/NTP), when
+available, supersedes the restored value.
+
 Install on a Magisk-rooted device:
 
-    adb push 99-mtp-time.sh /data/adb/service.d/99-mtp-time.sh
-    adb shell chmod 0755 /data/adb/service.d/99-mtp-time.sh
+    sh install.sh
 
-The service starts after /data is mounted.  Network time correction, when
-available, runs afterwards and supersedes the restored value.  This is a
-portable userspace fallback; it does not change the RTC ownership rules.
+The early restore must run from post-fs-data.d, not service.d: the late
+service starts tens of seconds into boot, and restoring there moves the
+clock backwards after the early value has already advanced.

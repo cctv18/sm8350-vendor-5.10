@@ -63,14 +63,18 @@ apply() {
 }
 
 restore() {
+    # post-fs-data.d has already restored the epoch plus the elapsed boot
+    # time.  Only fall back to the raw epoch when the clock is still older
+    # than the saved value, so the late service start does not move it back.
+    now=$(date +%s)
     if v=$(read_epoch "$F"); then
-        if apply "$v"; then
+        if [ "$now" -lt "$((v - 5))" ] && apply "$v"; then
             log "restored $v from primary"
             return 0
         fi
     fi
     if v=$(read_epoch "$B"); then
-        if apply "$v"; then
+        if [ "$now" -lt "$((v - 5))" ] && apply "$v"; then
             log "restored $v from backup"
             return 0
         fi
