@@ -6,3 +6,4 @@ obj-m += securemsm/
 obj-m += cx-ipeak/
 obj-m += leds-qti-flash/
 obj-m += regulator/
+obj-m += battery/
