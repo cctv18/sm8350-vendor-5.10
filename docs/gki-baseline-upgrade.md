@@ -371,6 +371,12 @@ description: MTP8350（SM8350 LahainaP，Android 11 vendor）从 5.4 工厂基�
   网络对时/AlarmManager 写 RTC 时会触发 PMIC 复位（表现为无操作自动重启）。
 - 安全方案：`/data/adb/mtp_time/epoch` + Magisk `service.d/99-mtp-time.sh`，
   开机早期 restore、运行期每 30 s 保存；完全断电后恢复到最后保存点（允许几十秒偏差）。
+- 把 restore 和 saver 拆开：restore-only 脚本放 `post-fs-data.d`，读到 epoch 后加上
+  `/proc/uptime` 的整秒数再 `date "@$((epoch+uptime))"`；saver 留在 `service.d`，
+  且只有在当前时钟仍早于 epoch 时才回拨。若让 late_start 的 service 每次都 restore，
+  它会把已经走过几十秒的时钟再拨回 epoch，冷启动后反而更慢。
+- 完全断电的停机时间无法由 AP 得知（本板 `rtc0` 读 1970），冷启动残差 =
+  保存间隔 + 停机时间，30 s 保存时通常在 1 min 内；有 NITZ/NTP 时以网络时间为准。
 - 先确认绝对时间，不要只看“重启后 epoch 能恢复”。若 epoch 是在错误时钟下写入的，
   每次冷启动都会忠实地恢复同一个错误值（实测出现过整机比主机慢 7200 s，而脚本
   仍显示 restore 成功）。判据是冷启动后 `date +%s` 与主机 epoch 的差值，正常应
