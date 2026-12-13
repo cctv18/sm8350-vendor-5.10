@@ -3385,8 +3385,6 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	int i;
 	u32 reg;
 
-	dev_err(smmu->dev, "MTPDBG reset enter groups=%u banks=%u\n", smmu->num_mapping_groups, smmu->num_context_banks);
-
 	/* clear global FSR */
 	reg = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR);
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sGFSR, reg);
@@ -3449,7 +3447,6 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	arm_smmu_tlb_sync_global(smmu);
 	wmb();
 	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, reg);
-	dev_err(smmu->dev, "MTPDBG reset done\n");
 }
 
 static int arm_smmu_id_size_to_bits(int size)
@@ -3480,10 +3477,8 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 	int num_handoff_smrs;
 	const __be32 *cell;
 
-	dev_err(smmu->dev, "MTPDBG handoff enter\n");
 	cell = of_get_property(smmu->dev->of_node, "qcom,handoff-smrs", NULL);
 	if (!cell) {
-		int imported = 0;
 
 		if (!smmu->skip_init)
 			return 0;
@@ -3529,17 +3524,8 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 			if (smmu->s2crs[i].type == S2CR_TYPE_TRANS)
 				bitmap_set(smmu->context_map,
 					   smmu->s2crs[i].cbndx, 1);
-
-			if (smrs.id == 0x820 || smrs.id == 0x821)
-				dev_err(smmu->dev,
-					"MTPDBG boot stream id=0x%x mask=0x%x s2cr=0x%x cb=%d\n",
-					smrs.id, smrs.mask, s2cr,
-					smmu->s2crs[i].cbndx);
-			imported++;
 		}
 
-		dev_err(smmu->dev, "MTPDBG imported %d bootloader streams\n",
-			imported);
 		return 0;
 	}
 
@@ -3636,8 +3622,6 @@ static int arm_smmu_parse_impl_def_registers(struct arm_smmu_device *smmu)
 	int i, ntuples, ret;
 	u32 *tuples;
 	struct arm_smmu_impl_def_reg *regs, *regit;
-
-	dev_err(smmu->dev, "MTPDBG parse_impl enter\n");
 
 	if (!of_find_property(dev->of_node, "attach-impl-defs", &ntuples))
 		return 0;
@@ -4108,8 +4092,6 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	smmu->dev = dev;
 	smmu->skip_init = of_property_read_bool(dev->of_node, "qcom,skip-init");
-	dev_err(dev, "MTPDBG probe enter skip_init=%d\n", smmu->skip_init);
-
 	if (dev->of_node)
 		err = arm_smmu_device_dt_probe(pdev, smmu);
 	else
@@ -4128,9 +4110,7 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	 */
 	smmu->numpage = resource_size(res);
 
-	dev_err(dev, "MTPDBG before impl_init\n");
 	smmu = arm_smmu_impl_init(smmu);
-	dev_err(dev, "MTPDBG after impl_init\n");
 	if (IS_ERR(smmu))
 		return PTR_ERR(smmu);
 
@@ -4165,7 +4145,6 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	}
 
 	smmu->pwr = arm_smmu_init_power_resources(dev);
-	dev_err(dev, "MTPDBG after pwr_resources ptr_err=%ld\n", PTR_ERR_OR_ZERO(smmu->pwr));
 	if (IS_ERR(smmu->pwr))
 		return PTR_ERR(smmu->pwr);
 
@@ -4174,17 +4153,14 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	 * enabled yet.
 	 */
 	err = arm_smmu_power_on(smmu->pwr);
-	dev_err(dev, "MTPDBG after power_on err=%d\n", err);
 	if (err)
 		return err;
 
 	err = arm_smmu_device_cfg_probe(smmu);
-	dev_err(dev, "MTPDBG after cfg_probe err=%d\n", err);
 	if (err)
 		goto out_power_off;
 
 	err = arm_smmu_parse_impl_def_registers(smmu);
-	dev_err(dev, "MTPDBG after parse_impl_regs err=%d\n", err);
 	if (err)
 		goto out_power_off;
 
@@ -4206,7 +4182,6 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	else
 		global_fault = arm_smmu_global_fault;
 
-	dev_err(dev, "MTPDBG before irq_loop global=%d ctx=%d\n", smmu->num_global_irqs, smmu->num_context_irqs);
 	for (i = 0; i < smmu->num_global_irqs; ++i) {
 		err = devm_request_threaded_irq(smmu->dev, smmu->irqs[i],
 				       NULL,
@@ -4221,17 +4196,14 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 		}
 	}
 
-	dev_err(dev, "MTPDBG after irq_loop\n");
 	/* QCOM Additions */
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	smmu->phys_addr = res->start;
 	parse_driver_options(smmu);
 	err = arm_smmu_handoff_cbs(smmu);
-	dev_err(dev, "MTPDBG after handoff_cbs err=%d\n", err);
 	if (err)
 		goto out_power_off;
 
-	dev_err(dev, "MTPDBG before sysfs_add\n");
 	err = iommu_device_sysfs_add(&smmu->iommu, smmu->dev, NULL,
 				     "smmu.%pa", &ioaddr);
 	if (err) {
@@ -4242,24 +4214,16 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	iommu_device_set_ops(&smmu->iommu, &arm_smmu_ops.iommu_ops);
 	iommu_device_set_fwnode(&smmu->iommu, dev->fwnode);
 
-	dev_err(dev, "MTPDBG before iommu_register\n");
 	err = iommu_device_register(&smmu->iommu);
-	dev_err(dev, "MTPDBG after iommu_register err=%d\n", err);
 	if (err) {
 		dev_err(dev, "Failed to register iommu\n");
 		goto out_power_off;
 	}
 
-	dev_err(dev, "MTPDBG after sysfs+register stages\n");
 	platform_set_drvdata(pdev, smmu);
-	dev_err(dev, "MTPDBG before device_reset\n");
 	arm_smmu_device_reset(smmu);
-	dev_err(dev, "MTPDBG after device_reset\n");
 	arm_smmu_test_smr_masks(smmu);
-	dev_err(dev, "MTPDBG after smr_test\n");
 	arm_smmu_interrupt_selftest(smmu);
-	dev_err(dev, "MTPDBG after irq_selftest\n");
-
 	/*
 	 * We want to avoid touching dev->power.lock in fastpaths unless
 	 * it's really going to do something useful - pm_runtime_enabled()
@@ -4422,7 +4386,6 @@ static int __init arm_smmu_init(void)
 	ktime_t cur;
 
 	cur = ktime_get();
-	pr_err("MTPDBG arm_smmu_init enter\n");
 	ret = platform_driver_register(&qsmmuv500_tbu_driver);
 	if (ret)
 		return ret;

@@ -247,10 +247,6 @@ static int ufs_qcom_hwkm_init(struct ufs_qcom_host *host)
 	hba->ksm.dev = dev;
 	WRITE_ONCE(host->hwkm_enable_err, -EAGAIN);
 	hba->quirks |= UFSHCD_QUIRK_CUSTOM_KEYSLOT_MANAGER;
-	dev_info(dev, "MTPDBG hwkm ksm slots=%u modes=%#x features=%#x\n",
-		 hba->ksm.num_slots,
-		 hba->ksm.crypto_modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS],
-		 hba->ksm.features);
 	return 0;
 }
 

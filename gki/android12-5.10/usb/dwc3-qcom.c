@@ -782,7 +782,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	qcom->dev = &pdev->dev;
 	qcom->msm_compat = np && of_device_is_compatible(np,
 			"qcom,dwc-usb3-msm");
-	dev_err(dev, "dwc3-qcom probe: node=%s msm_compat=%d\n",
+	dev_dbg(dev, "dwc3-qcom probe: node=%s msm_compat=%d\n",
 		np ? np->full_name : "-", qcom->msm_compat);
 
 	/* The downstream DT supplies USB3_GDSC and expects it on before clocks. */
@@ -841,7 +841,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	}
 
 	ret = dwc3_qcom_clk_init(qcom, of_clk_get_parent_count(np));
-	dev_err(dev, "dwc3-qcom clock init ret=%d count=%d\n", ret,
+	dev_dbg(dev, "dwc3-qcom clock init ret=%d count=%d\n", ret,
 		of_clk_get_parent_count(np));
 	if (ret) {
 		dev_err(dev, "failed to get clocks\n");
@@ -885,7 +885,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		}
 	}
 
-	dev_err(dev, "dwc3-qcom qscratch resource %pa+%pa\n",
+	dev_dbg(dev, "dwc3-qcom qscratch resource %pa+%pa\n",
 		&parent_res->start, &parent_res->end);
 	qcom->qscratch_base = devm_ioremap_resource(dev, parent_res);
 	if (IS_ERR(qcom->qscratch_base)) {

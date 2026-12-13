@@ -418,7 +418,7 @@ static int cam_csiphy_cphy_data_rate_config(
 	skew_cal_enable =
 		csiphy_device->csiphy_info.mipi_flags & SKEW_CAL_MASK;
 
-	CAM_INFO(CAM_CSIPHY,
+	CAM_DBG(CAM_CSIPHY,
 		"CPHY data_rate=%llu settle=%llu lane_cnt=%u lane_assign=0x%x",
 		phy_data_rate, csiphy_device->csiphy_info.settle_time,
 		lane_cnt, csiphy_device->csiphy_info.lane_assign);
@@ -435,7 +435,7 @@ static int cam_csiphy_cphy_data_rate_config(
 		if (phy_data_rate > bandwidth)
 			continue;
 
-		CAM_INFO(CAM_CSIPHY,
+		CAM_DBG(CAM_CSIPHY,
 			"CPHY table[%d] BW=%llu selected for rate=%llu",
 			data_rate_idx, bandwidth, phy_data_rate);
 
@@ -623,7 +623,7 @@ int32_t cam_csiphy_config_dev(struct csiphy_device *csiphy_dev)
 		}
 	}
 
-	CAM_INFO(CAM_CSIPHY,
+	CAM_DBG(CAM_CSIPHY,
 		"CFGDEV phy_idx=%d lane_cnt=%u lane_assign=0x%x lane_mask=0x%x lane_enable=0x%x 3ph=%u combo=%u settle=%llu rate=%llu",
 		csiphy_dev->soc_info.index,
 		csiphy_dev->csiphy_info.lane_cnt,

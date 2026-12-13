@@ -329,22 +329,6 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 		goto out_disable_phy;
 	}
 
-	{
-		struct clk *rc = clk_get(&phy->dev, "ref_clk_src");
-		struct clk *ac = clk_get(&phy->dev, "ref_aux_clk");
-
-		if (!IS_ERR_OR_NULL(rc)) {
-			dev_err(hba->dev, "MTPDBG phy ref_clk_src rate=%lu\n",
-				clk_get_rate(rc));
-			clk_put(rc);
-		}
-		if (!IS_ERR_OR_NULL(ac)) {
-			dev_err(hba->dev, "MTPDBG phy ref_aux_clk rate=%lu\n",
-				clk_get_rate(ac));
-			clk_put(ac);
-		}
-	}
-
 	ret = phy_calibrate(phy);
 	if (ret) {
 		dev_err(hba->dev, "%s: phy calibrate failed, ret = %d\n",
@@ -353,22 +337,6 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	}
 
 	ufs_qcom_select_unipro_mode(host);
-	dev_err(hba->dev, "MTPDBG phy_calibrate ok hce=%d status=%08x ver=%08x\n",
-		ufshcd_readl(hba, REG_CONTROLLER_ENABLE) & 1,
-		ufshcd_readl(hba, REG_CONTROLLER_STATUS),
-		ufshcd_readl(hba, REG_UFS_VERSION));
-	{
-		void __iomem *gcc = ioremap(0x100000, 0x1f0000);
-
-		if (gcc) {
-			dev_err(hba->dev,
-				"MTPDBG gcc bcr=%08x ahb=%08x axi=%08x unipro=%08x ice=%08x gdsc=%08x\n",
-				readl(gcc + 0x77000), readl(gcc + 0x77018),
-				readl(gcc + 0x77010), readl(gcc + 0x7705c),
-				readl(gcc + 0x77064), readl(gcc + 0x77004));
-			iounmap(gcc);
-		}
-	}
 
 	return 0;
 
@@ -416,14 +384,6 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		 * is initialized.
 		 */
 		err = ufs_qcom_enable_lane_clks(host);
-		{
-			struct ufs_clk_info *clki;
-
-			list_for_each_entry(clki, &hba->clk_list_head, list)
-				dev_err(hba->dev, "MTPDBG clk %s rate=%lu en=%d\n",
-					clki->name, clk_get_rate(clki->clk),
-					clki->enabled);
-		}
 		if (host->hwkm_ice) {
 			/* The core reprograms keyslots before POST_CHANGE. */
 			if (!err)

@@ -1208,8 +1208,8 @@ int geni_se_resources_init(struct se_geni_rsc *rsc,
 			 * legacy qcom,msm-bus vectors.  If an interconnects phandle is
 			 * absent, keep the GENI controller usable without an ICC vote.
 			 */
-			dev_info(geni_se_dev->dev,
-				 "MTPGSI: no qup-core ICC path, skipping bandwidth vote\n");
+			dev_dbg(geni_se_dev->dev,
+				"no qup-core ICC path, skipping bandwidth vote\n");
 			geni_se_dev->bus_bw = NULL;
 			geni_se_dev->vectors = NULL;
 			mutex_unlock(&geni_se_dev->geni_dev_lock);
@@ -1228,8 +1228,8 @@ int geni_se_resources_init(struct se_geni_rsc *rsc,
 					"%s: %s: Error Get Path: (DDR), %ld\n",
 					 __func__, dev_name(rsc->ctrl_dev),
 					PTR_ERR(geni_se_dev->bus_bw_noc));
-				dev_info(geni_se_dev->dev,
-					 "MTPGSI: no qup-ddr ICC path, skipping bandwidth vote\n");
+				dev_dbg(geni_se_dev->dev,
+					"no qup-ddr ICC path, skipping bandwidth vote\n");
 				icc_put(geni_se_dev->bus_bw);
 				geni_se_dev->bus_bw = NULL;
 				geni_se_dev->bus_bw_noc = NULL;

@@ -604,8 +604,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	u32 proto, tx_depth;
 	int ret;
 	struct device *dev = &pdev->dev;
-	dev_err(dev, "MTPI2C enter\n");
-
 	gi2c = devm_kzalloc(dev, sizeof(*gi2c), GFP_KERNEL);
 	if (!gi2c)
 		return -ENOMEM;
@@ -624,10 +622,8 @@ static int geni_i2c_probe(struct platform_device *pdev)
 			of_node_put(np);
 		}
 		if (!gi2c->se.wrapper) {
-			dev_err(dev, "MTPI2C wrapper null parent=%s\n", dev->parent ? dev_name(dev->parent) : "none");
 			return -EPROBE_DEFER;
 		}
-		dev_err(dev, "MTPI2C wrapper=%px\n", gi2c->se.wrapper);
 	}
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	gi2c->se.base = devm_ioremap_resource(dev, res);
@@ -638,7 +634,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (IS_ERR(gi2c->se.clk) && PTR_ERR(gi2c->se.clk) == -ENOENT)
 		gi2c->se.clk = devm_clk_get(dev, "se-clk");
 	if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev)) {
-		dev_err(dev, "MTPI2C clk err %ld\n", PTR_ERR(gi2c->se.clk));
 		return PTR_ERR(gi2c->se.clk);
 	}
 
@@ -647,8 +642,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	 * 7.3728 MHz UART rate, which makes TX transactions stall. */
 	if (clk_get_rate(gi2c->se.clk) != 19200000) {
 		ret = clk_set_rate(gi2c->se.clk, 19200000);
-		dev_err(dev, "MTPI2C se clk set_rate ret=%d rate=%lu\n",
-			ret, clk_get_rate(gi2c->se.clk));
 	}
 
 	gi2c->m_ahb = devm_clk_get(dev, "m-ahb");
@@ -670,7 +663,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	gi2c->irq = platform_get_irq(pdev, 0);
 	if (gi2c->irq < 0) {
-		dev_err(dev, "MTPI2C irq err %d\n", gi2c->irq);
 		return gi2c->irq;
 	}
 
@@ -699,7 +691,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	ret = geni_icc_get(&gi2c->se, "qup-memory");
 	if (ret) {
-		dev_err(dev, "MTPI2C icc_get err %d\n", ret);
 		return ret;
 	}
 	/*
@@ -713,7 +704,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	ret = geni_icc_set_bw(&gi2c->se);
 	if (ret) {
-		dev_err(dev, "MTPI2C icc_bw err %d\n", ret);
 		return ret;
 	}
 
@@ -759,7 +749,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev_err(dev, "MTPI2C probe ok\n");
 	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
 
 	return 0;
@@ -881,37 +870,18 @@ static struct platform_driver geni_i2c_driver = {
 	},
 };
 
-static int mtp_dbg_dev(struct device *dev, void *data)
+static int __init geni_i2c_init(void)
 {
-	if (strstr(dev_name(dev), ".i2c"))
-		pr_err("MTPI2C dev %s bus=%s of=%px compat=%d drv=%px\n",
-		       dev_name(dev), dev->bus ? dev->bus->name : "?",
-		       dev->of_node,
-		       dev->of_node ? of_device_is_compatible(dev->of_node, "qcom,i2c-geni") : -1,
-		       dev->driver);
-	return 0;
+	return platform_driver_register(&geni_i2c_driver);
 }
-static int __init mtp_i2c_init(void)
-{
-	int r;
-	struct device_node *np;
-	pr_err("MTPI2C init\n");
-	np = of_find_compatible_node(NULL, NULL, "qcom,i2c-geni");
-	pr_err("MTPI2C of_find_compatible=%px\n", np);
-	if (np)
-		of_node_put(np);
-	r = platform_driver_register(&geni_i2c_driver);
-	pr_err("MTPI2C register rc=%d match=%px drvname=%s\n", r,
-	       geni_i2c_driver.driver.of_match_table, geni_i2c_driver.driver.name);
-	bus_for_each_dev(&platform_bus_type, NULL, NULL, mtp_dbg_dev);
-	return r;
-}
-static void __exit mtp_i2c_exit(void)
+
+static void __exit geni_i2c_exit(void)
 {
 	platform_driver_unregister(&geni_i2c_driver);
 }
-module_init(mtp_i2c_init);
-module_exit(mtp_i2c_exit);
+
+module_init(geni_i2c_init);
+module_exit(geni_i2c_exit);
 
 MODULE_DESCRIPTION("I2C Controller Driver for GENI based QUP cores");
 MODULE_LICENSE("GPL v2");
