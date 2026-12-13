@@ -109,10 +109,11 @@ done
 log "mtp ffs owner wait ${i}s owned=$(ffs_mtp_owned && echo 1 || echo 0)"
 
 # Keep the early "none" controller until the framework has stopped changing
-# sys.usb.config.  No host-visible attach can happen in this window.
+# sys.usb.config.  Three consecutive seconds are enough once MTP ffs is owned;
+# the previous ten-second settle delayed ADB/MTP after boot_completed.
 stable=0
 i=0
-while [ "$i" -lt 45 ] && [ "$stable" -lt 10 ]; do
+while [ "$i" -lt 30 ] && [ "$stable" -lt 3 ]; do
     if [ "$(getprop sys.usb.config)" = "$WANT" ]; then
         stable=$((stable + 1))
     else
@@ -196,18 +197,5 @@ chmod 644 /data/local/tmp/mtp-usb-bind.log 2>/dev/null
     echo "links_ok=$(links_ok && echo 1 || echo 0)"
 } > /data/local/tmp/mtp-usb-status.txt 2>/dev/null
 chmod 644 /data/local/tmp/mtp-usb-status.txt 2>/dev/null
-
-# Restore a non-default dual-port selection after the initial single attach.
-# The common case (USB0 device / USB1 host / MTP) is already active and does
-# not touch the gadget a second time.
-if [ -f /data/adb/mtp8350_usb_dual.conf ] &&
-   [ -x /data/adb/mtp-usb-dual.sh ]; then
-    . /data/adb/mtp8350_usb_dual.conf
-    if [ "$USB0_ROLE" != "device" ] || [ "$USB1_ROLE" != "host" ] ||
-       [ "$USB_FUNC" != "mtp" ]; then
-        log "restoring saved usb0=$USB0_ROLE usb1=$USB1_ROLE func=$USB_FUNC"
-        setsid /data/adb/mtp-usb-dual.sh load >>"$LOG" 2>&1 </dev/null &
-    fi
-fi
 
 exit 0

@@ -76,3 +76,17 @@ tree) before init builds the gadget.
 Keep every deployed shell script LF-only.  A CRLF copy in
 /data/adb/service.d makes sh fail before the first command, which
 silently disables MTP/ADB/diag persistence.
+
+MTP storage dedupe
+------------------
+
+The stock Android 11 MtpService adds a storage entry every time the
+framework replayed a volume state change.  The primary volume receives a
+second `mounted -> mounted` callback and the public volumes receive an
+`unmounted -> checking -> mounted` sequence after their first mount, so
+Windows showed six MTP roots for three real volumes.
+
+`mtpservice/` contains the smali patch, build script and the signed
+prebuilt used on MTP8350.  It keeps a per-path HashSet inside MtpService
+and skips `addStorage()` when the path is already present.  See
+`mtpservice/README.md` for the build and install steps.

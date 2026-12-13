@@ -74,8 +74,29 @@ status() {
     else
         echo "tether=off"
     fi
-    echo "usb_host_devices=$(lsusb 2>/dev/null | grep -v '1d6b:' | wc -l)"
-    echo "udisk=$(lsusb 2>/dev/null | grep -v '1d6b:' | sed 's/^.*ID //' | tr '\n' ' ')"
+    # lsusb is not installed on the GKI ramdisk; derive host devices from
+    # sysfs and report only real USB volumes (SCSI block major 8) as U-disks.
+    n=0
+    for d in /sys/bus/usb/devices/*; do
+        case "$(basename "$d")" in
+            usb*|[0-9]*-0:*) ;;
+            [0-9]-*) n=$((n + 1)) ;;
+        esac
+    done
+    echo "usb_host_devices=$n"
+    udisk=
+    for v in /storage/*; do
+        b=$(basename "$v")
+        [ "$b" = emulated ] && continue
+        [ "$b" = self ] && continue
+        # /storage is a FUSE view; resolve the real block device from the
+        # matching /mnt/media_rw mount instead.
+        src=$(mount 2>/dev/null | sed -n "s|^\(/dev/block/[^ ]*\) on /mnt/media_rw/$b .*|\1|p" | head -n 1)
+        case "$src" in
+            /dev/block/vold/public:8,*) udisk="$udisk $b" ;;
+        esac
+    done
+    echo "udisk=$udisk"
 }
 
 set0() {
@@ -133,10 +154,11 @@ wait_state() {
 
 ensure_rndis() {
     # CONFIG_USB_F_RNDIS may be built into the kernel (android12-5.10) or
-    # supplied as a module (android13-5.10).  A built-in function has a
-    # /sys/module entry but no /proc/modules line, so test both.
-    if [ ! -d /sys/module/usb_f_rndis ] &&
-       ! lsmod 2>/dev/null | grep -q '^usb_f_rndis '; then
+    # supplied as a module (android13-5.10).  A built-in function has no
+    # /proc/modules line, so use the configfs instance and kallsyms as the
+    # authoritative signals before trying to load anything.
+    if [ ! -d "$G/functions/rndis.rndis" ] &&
+       ! grep -q usb_f_rndis /proc/kallsyms 2>/dev/null; then
         ko=""
         for c in /data/adb/modules/mtp8350_usb_dual/usb_f_rndis.ko \
                  /data/adb/modules/mtp8350_usb_rndis/usb_f_rndis.ko \
@@ -146,8 +168,8 @@ ensure_rndis() {
         done
         [ -n "$ko" ] && insmod "$ko" 2>>"$LOG"
     fi
-    [ -d /sys/module/usb_f_rndis ] ||
-        lsmod 2>/dev/null | grep -q '^usb_f_rndis ' || return 1
+    [ -d "$G/functions/rndis.rndis" ] ||
+        grep -q usb_f_rndis /proc/kallsyms 2>/dev/null || return 1
 
     [ "$(getprop vendor.usb.rndis.func.name)" = "rndis" ] ||
         setprop vendor.usb.rndis.func.name rndis
@@ -214,7 +236,9 @@ tether_on() {
         kill "$(cat "$DNSMASQ_PID" 2>/dev/null)" 2>/dev/null
         pkill -f 'dnsmasq.*usb0' 2>/dev/null
         sleep 1
-        /system/bin/dnsmasq --interface=usb0 --bind-interfaces \
+        # DNS is disabled (port 0): the vendor image already runs a dnsmasq
+        # for Wi-Fi tethering on port 53, and only DHCP is needed here.
+        /system/bin/dnsmasq --interface=usb0 --bind-interfaces --port=0 \
             --dhcp-range=192.168.220.100,192.168.220.200,255.255.255.0,12h \
             --dhcp-option=3,192.168.220.38 \
             --dhcp-option=6,223.5.5.5,119.29.29.29 \
@@ -247,6 +271,36 @@ tether_off() {
     log "tether_off"
 }
 
+fw_func() {
+    dumpsys usb 2>/dev/null |
+        sed -n 's/.*current_functions=\([A-Z]*\).*/\1/p' | head -n 1
+}
+
+apply_comp() {
+    case "$key" in
+        mtp)
+            if [ "$(fw_func)" != "MTP" ]; then
+                svc usb setFunctions mtp
+                i=0
+                while [ "$i" -lt 10 ]; do
+                    case "$(getprop sys.usb.state)" in
+                        mtp|mtp,adb|mtp,diag,adb) break ;;
+                    esac
+                    sleep 1
+                    i=$((i + 1))
+                done
+            fi
+            setprop sys.usb.config "$comp"
+            ;;
+        ptp|midi)
+            svc usb setFunctions "$key"
+            ;;
+        *)
+            setprop sys.usb.config "$comp"
+            ;;
+    esac
+}
+
 setfunc() {
     case "$1" in
         mtp)    comp=mtp,diag,adb;  key=mtp ;;
@@ -271,26 +325,17 @@ setfunc() {
         return 0
     fi
 
-    # PTP, MIDI and "no data transfer" are built by the vendor USB HAL,
-    # whose init rules only publish the PID.  MTP+diag+adb and RNDIS are
-    # built by complete init.qcom.usb.rc compositions, which also need the
-    # "diag" function that the HAL bitmask cannot express.
-    case "$key" in
-        ptp|midi)
-            svc usb setFunctions "$key"
-            ;;
-        *)
-            setprop sys.usb.config "$comp"
-            ;;
-    esac
+    # The framework owns the MtpService lifecycle: it starts the responder
+    # only when its own current function is MTP.  A direct sys.usb.config
+    # write is invisible to it, so apply_comp brings the framework state to
+    # MTP first and then adds the diag function that the HAL bitmask cannot
+    # express.  PTP and MIDI also go through the HAL for the same reason.
+    apply_comp
 
     if ! wait_state "$key"; then
         # One controlled retry: some controllers reject the first attach
         # while the role switch is still settling.
-        case "$key" in
-            ptp|midi)     svc usb setFunctions "$key" ;;
-            *)            setprop sys.usb.config "$comp" ;;
-        esac
+        apply_comp
         wait_state "$key" || return 5
     fi
 

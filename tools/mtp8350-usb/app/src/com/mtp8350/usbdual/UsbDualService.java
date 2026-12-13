@@ -23,6 +23,9 @@ public class UsbDualService extends Service {
     private static final String CHANNEL_ID = "usb_dual_status";
     private static final int NOTIFICATION_ID = 8350;
     private static final String SCRIPT = "/data/adb/mtp-usb-dual.sh";
+    private static final String[] SU_CANDIDATES = {
+            "/system/xbin/su", "/system/bin/su", "su"
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String summary = "USB 双口状态读取中";
@@ -39,7 +42,13 @@ public class UsbDualService extends Service {
                         public void run() {
                             updateSummary(output);
                             postNotification();
-                            handler.postDelayed(refresh, 60000);
+                            // At boot the USB gadget is attached well after
+                            // BOOT_COMPLETED.  Retry quickly until the status
+                            // command returns real values, then refresh at a
+                            // low rate so the notification follows hot-plug
+                            // and function changes without waking the CPU.
+                            boolean ready = output.contains("usb0_role=");
+                            handler.postDelayed(refresh, ready ? 15000 : 4000);
                         }
                     });
                 }
@@ -148,9 +157,19 @@ public class UsbDualService extends Service {
     private String execRoot(String command) {
         StringBuilder output = new StringBuilder();
         try {
-            ProcessBuilder builder = new ProcessBuilder("su", "-c", command);
-            builder.redirectError(new java.io.File("/dev/null"));
-            Process process = builder.start();
+            Process process = null;
+            for (String su : SU_CANDIDATES) {
+                try {
+                    ProcessBuilder builder = new ProcessBuilder(su, "-c", command);
+                    builder.redirectErrorStream(true);
+                    process = builder.start();
+                    break;
+                } catch (Exception ignored) {
+                }
+            }
+            if (process == null) {
+                return "error=no-su\n";
+            }
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(process.getInputStream()));
             String line;
