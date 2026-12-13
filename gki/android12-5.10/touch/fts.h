@@ -330,6 +330,10 @@ struct fts_ts_info {
 	struct work_struct       work;
 	struct work_struct       suspend_work;
 	struct work_struct       resume_work;
+	struct delayed_work      irq_watchdog;
+	bool                     irq_watchdog_stop;
+	unsigned long            irq_flags;
+	unsigned long            irq_disabled_at;
 	struct workqueue_struct  *event_wq;
 
 	struct delayed_work      fwu_work;

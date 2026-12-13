@@ -148,6 +148,9 @@ static struct class *fts_aoi_class;
 
 static void fts_interrupt_disable(struct fts_ts_info *info);
 static void fts_interrupt_enable(struct fts_ts_info *info);
+static void fts_irq_disable_nosync(struct fts_ts_info *info);
+static void fts_irq_disable_sync(struct fts_ts_info *info);
+static void fts_irq_enable(struct fts_ts_info *info);
 static irqreturn_t fts_interrupt_handler(int irq, void *handle);
 static int fts_probe_delayed(struct fts_ts_info *info);
 static int fts_enable_reg(struct fts_ts_info *info, bool enable);
@@ -1420,6 +1423,9 @@ static int fts_command(struct fts_ts_info *info, unsigned char cmd);
 static int fts_chip_initialization(struct fts_ts_info *info);
 
 static struct drm_panel *active_panel;
+
+#define FTS_IRQ_DISABLED	0
+#define FTS_IRQ_STALL_MS	5000
 
 void touch_callback(unsigned int status)
 {
@@ -3960,6 +3966,38 @@ static DEVICE_ATTR(trusted_touch_enable,
 static DEVICE_ATTR_RW(trusted_touch_event);
 #endif
 
+#ifdef DRIVER_TEST
+static ssize_t fts_irq_test_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct fts_ts_info *info = i2c_get_clientdata(client);
+
+	return snprintf(buf, PAGE_SIZE, "disabled=%d age_ms=%u\n",
+			test_bit(FTS_IRQ_DISABLED, &info->irq_flags),
+			jiffies_to_msecs(jiffies - info->irq_disabled_at));
+}
+
+static ssize_t fts_irq_test_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct fts_ts_info *info = i2c_get_clientdata(client);
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val == 1)
+		fts_irq_disable_nosync(info);
+	else if (val == 0)
+		fts_irq_enable(info);
+
+	return count;
+}
+static DEVICE_ATTR_RW(fts_irq_test);
+#endif
+
 /*  /sys/devices/soc.0/f9928000.i2c/i2c-6/6-0049  */
 static struct attribute *fts_attr_group[] = {
 	&dev_attr_fts_fwupdate.attr,
@@ -4012,6 +4050,9 @@ static struct attribute *fts_attr_group[] = {
 #ifdef CONFIG_ST_TRUSTED_TOUCH
 	&dev_attr_trusted_touch_enable.attr,
 	&dev_attr_trusted_touch_event.attr,
+#endif
+#ifdef DRIVER_TEST
+	&dev_attr_fts_irq_test.attr,
 #endif
 	NULL,
 };
@@ -4703,6 +4744,74 @@ static enum hrtimer_restart fts_timer_func(struct hrtimer *timer)
 }
 #else
 
+static void fts_irq_disable_nosync(struct fts_ts_info *info)
+{
+	if (!test_and_set_bit(FTS_IRQ_DISABLED, &info->irq_flags)) {
+		info->irq_disabled_at = jiffies;
+		disable_irq_nosync(info->client->irq);
+	}
+}
+
+static void fts_irq_disable_sync(struct fts_ts_info *info)
+{
+	if (!test_and_set_bit(FTS_IRQ_DISABLED, &info->irq_flags)) {
+		info->irq_disabled_at = jiffies;
+		disable_irq(info->client->irq);
+	}
+}
+
+static void fts_irq_enable(struct fts_ts_info *info)
+{
+	if (!info->resume_bit || info->sensor_sleep)
+		return;
+
+	if (test_and_clear_bit(FTS_IRQ_DISABLED, &info->irq_flags))
+		enable_irq(info->client->irq);
+}
+
+static void fts_irq_recover(struct fts_ts_info *info)
+{
+	int ret;
+
+	logError(1, "%s IRQ stalled for %u ms, recovering\n", tag,
+		 jiffies_to_msecs(jiffies - info->irq_disabled_at));
+
+	/*
+	 * The controller may have missed the interrupt deassertion.  Release
+	 * the host interrupt first, then reset the chip and restore sensing.
+	 */
+	clear_bit(FTS_IRQ_DISABLED, &info->irq_flags);
+	enable_irq(info->client->irq);
+
+	ret = fts_system_reset();
+	if (ret < OK) {
+		logError(1, "%s system reset failed (%08X), power cycling\n",
+			 tag, ret);
+		fts_chip_powercycle(info);
+		ret = fts_system_reset();
+	}
+	ret |= fts_mode_handler(info, 1);
+	ret |= fts_enableInterrupt();
+	if (ret < OK)
+		logError(1, "%s recovery failed (%08X)\n", tag, ret);
+}
+
+static void fts_irq_watchdog(struct work_struct *work)
+{
+	struct fts_ts_info *info = container_of(to_delayed_work(work),
+			struct fts_ts_info, irq_watchdog);
+
+	if (info->resume_bit && !info->sensor_sleep &&
+	    test_bit(FTS_IRQ_DISABLED, &info->irq_flags) &&
+	    time_after(jiffies, info->irq_disabled_at +
+		       msecs_to_jiffies(FTS_IRQ_STALL_MS)))
+		fts_irq_recover(info);
+
+	if (!info->irq_watchdog_stop)
+		schedule_delayed_work(&info->irq_watchdog,
+				      msecs_to_jiffies(2000));
+}
+
 static irqreturn_t fts_interrupt_handler(int irq, void *handle)
 {
 	struct fts_ts_info *info = handle;
@@ -4712,9 +4821,10 @@ static irqreturn_t fts_interrupt_handler(int irq, void *handle)
 		return IRQ_HANDLED;
 	}
 
-	disable_irq_nosync(info->client->irq);
+	fts_irq_disable_nosync(info);
 
-	queue_work(info->event_wq, &info->work);
+	if (!queue_work(info->event_wq, &info->work))
+		logError(0, "%s event work already pending\n", tag);
 
 	return IRQ_HANDLED;
 }
@@ -4785,7 +4895,9 @@ static void fts_interrupt_uninstall(struct fts_ts_info *info)
 #ifdef FTS_USE_POLLING_MODE
 	hrtimer_cancel(&info->timer);
 #else
+	fts_irq_disable_sync(info);
 	free_irq(info->client->irq, info);
+	clear_bit(FTS_IRQ_DISABLED, &info->irq_flags);
 #endif
 }
 
@@ -4795,7 +4907,7 @@ static void fts_interrupt_enable(struct fts_ts_info *info)
 #ifdef FTS_USE_POLLING_MODE
 	hrtimer_start(&info->timer, ktime_set(0, 10000000), HRTIMER_MODE_REL);
 #else
-	enable_irq(info->client->irq);
+	fts_irq_enable(info);
 #endif
 	/* enable the touch IC irq */
 	ret = fts_enableInterrupt();
@@ -4821,7 +4933,7 @@ static void fts_interrupt_disable(struct fts_ts_info *info)
 #ifdef FTS_USE_POLLING_MODE
 	hrtimer_cancel(&info->timer);
 #else
-	disable_irq(info->client->irq);
+	fts_irq_disable_sync(info);
 #endif
 
 }
@@ -4867,7 +4979,7 @@ int fts_chip_powercycle(struct fts_ts_info *info)
 	 */
 
 	logError(0, "%s %s: Disabling IRQ...\n", tag, __func__);
-	disable_irq_nosync(info->client->irq);
+	fts_irq_disable_nosync(info);
 	if (info->pwr_reg) {
 		error = regulator_disable(info->pwr_reg);
 		if (error < 0) {
@@ -4889,7 +5001,7 @@ int fts_chip_powercycle(struct fts_ts_info *info)
 	else
 		msleep(300);
 
-	if (info->pwr_reg) {
+	if (info->bus_reg) {
 		error = regulator_enable(info->bus_reg);
 		if (error < 0) {
 			logError(1, "%s %s: Failed to enable AVDD regulator\n",
@@ -4897,7 +5009,7 @@ int fts_chip_powercycle(struct fts_ts_info *info)
 		}
 	}
 
-	if (info->bus_reg) {
+	if (info->pwr_reg) {
 		error = regulator_enable(info->pwr_reg);
 		if (error < 0) {
 			logError(1, "%s %s: Failed to enable DVDD regulator\n",
@@ -4918,7 +5030,7 @@ int fts_chip_powercycle(struct fts_ts_info *info)
 	release_all_touches(info);
 
 	logError(0, "%s %s: Enabling IRQ...\n", tag, __func__);
-	enable_irq(info->client->irq);
+	fts_irq_enable(info);
 	logError(0, "%s %s: Power Cycle Finished! ERROR CODE = %08x\n",
 		tag, __func__, error);
 	setSystemResettedUp(1);
@@ -4952,7 +5064,7 @@ int fts_chip_powercycle2(struct fts_ts_info *info, unsigned long sleep)
 		gpio_set_value(info->bdata->reset_gpio, 0);
 
 	msleep(sleep);
-	if (info->pwr_reg) {
+	if (info->bus_reg) {
 		error = regulator_enable(info->bus_reg);
 		if (error < 0) {
 			logError(1, "%s %s: Failed to enable AVDD regulator\n",
@@ -4960,7 +5072,7 @@ int fts_chip_powercycle2(struct fts_ts_info *info, unsigned long sleep)
 		}
 	}
 
-	if (info->bus_reg) {
+	if (info->pwr_reg) {
 		error = regulator_enable(info->pwr_reg);
 		if (error < 0) {
 			logError(1, "%s %s: Failed to enable DVDD regulator\n",
@@ -6061,6 +6173,10 @@ static int fts_probe_internal(struct i2c_client *client,
 
 	INIT_WORK(&info->resume_work, fts_resume_work);
 	INIT_WORK(&info->suspend_work, fts_suspend_work);
+	INIT_DELAYED_WORK(&info->irq_watchdog, fts_irq_watchdog);
+	info->irq_watchdog_stop = false;
+	info->irq_flags = 0;
+	info->irq_disabled_at = 0;
 
 	logError(0, "%s SET Input Device Property:\n", tag);
 	/* info->dev = &info->client->dev; */
@@ -6272,6 +6388,7 @@ static int fts_probe_internal(struct i2c_client *client,
 		goto ProbeErrorExit_11;
 	}
 	logError(1, "%s Probe Finished!\n", tag);
+	schedule_delayed_work(&info->irq_watchdog, msecs_to_jiffies(2000));
 	return OK;
 
 	/* error exit path */
@@ -6358,30 +6475,49 @@ static int fts_remove(struct i2c_client *client)
 {
 	struct fts_ts_info *info = i2c_get_clientdata(client);
 
-	if (info->aoi_dev) {
+	info->irq_watchdog_stop = true;
+	cancel_delayed_work_sync(&info->irq_watchdog);
+
+	if (!IS_ERR_OR_NULL(info->aoi_dev)) {
 		sysfs_remove_group(&info->aoi_dev->kobj,
 			&aoi_enable_attr_group);
+		device_unregister(info->aoi_dev);
 		info->aoi_dev = NULL;
 	}
 
-	if (info->aoi_class) {
-		device_destroy(info->aoi_class, DCHIP_ID_0);
-		info->aoi_class = NULL;
+	if (!IS_ERR_OR_NULL(info->aoi_cmd_dev)) {
+		sysfs_remove_group(&info->aoi_cmd_dev->kobj,
+			&aoi_cmd_attr_group);
+		device_unregister(info->aoi_cmd_dev);
+		info->aoi_cmd_dev = NULL;
 	}
 
 #ifdef DRIVER_TEST
-	sysfs_remove_group(&info->test_cmd_dev->kobj,
-			&test_cmd_attr_group);
+	if (!IS_ERR_OR_NULL(info->test_cmd_dev)) {
+		sysfs_remove_group(&info->test_cmd_dev->kobj,
+				&test_cmd_attr_group);
+		device_unregister(info->test_cmd_dev);
+		info->test_cmd_dev = NULL;
+	}
 #endif
 
 #ifdef SCRIPTLESS
-	/* I2C cmd */
-	sysfs_remove_group(&info->i2c_cmd_dev->kobj, &i2c_cmd_attr_group);
+	if (!IS_ERR_OR_NULL(info->i2c_cmd_dev)) {
+		sysfs_remove_group(&info->i2c_cmd_dev->kobj,
+				&i2c_cmd_attr_group);
+		device_unregister(info->i2c_cmd_dev);
+		info->i2c_cmd_dev = NULL;
+	}
 #endif
 
-#if defined(SCRIPTLESS) || defined(DRIVER_TEST)
-	device_destroy(fts_cmd_class, DCHIP_ID_0);
-#endif
+	if (fts_cmd_class) {
+		class_destroy(fts_cmd_class);
+		fts_cmd_class = NULL;
+	}
+	if (fts_aoi_class) {
+		class_destroy(fts_aoi_class);
+		fts_aoi_class = NULL;
+	}
 
 	/* sysfs stuff */
 	sysfs_remove_group(&client->dev.kobj, &info->attrs);
@@ -6393,7 +6529,7 @@ static int fts_remove(struct i2c_client *client)
 	fb_unregister_client(&info->notifier);
 #else
 	if (active_panel)
-		drm_panel_notifier_register(active_panel, &info->notifier);
+		drm_panel_notifier_unregister(active_panel, &info->notifier);
 #endif
 
 	/* unregister the device */
