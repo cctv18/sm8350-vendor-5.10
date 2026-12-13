@@ -44,6 +44,9 @@ import java.util.Map;
  */
 public class MainActivity extends Activity {
     private static final String SCRIPT = "/data/adb/mtp-usb-dual.sh";
+    private static final String[] SU_CANDIDATES = {
+            "/system/xbin/su", "/system/bin/su", "su"
+    };
     private static final String CHANNEL_ID = "usb_dual_status";
     private static final int NOTIFICATION_ID = 8350;
 
@@ -388,6 +391,13 @@ public class MainActivity extends Activity {
         detail.append("当前被控端口：").append(devicePort == null ? "未知" : devicePort).append('\n');
         detail.append("连接模式：").append(config == null ? "未知" : config).append('\n');
         detail.append("枚举状态：").append(state == null ? "未知" : state).append('\n');
+        if (role0 == null) {
+            for (String line : output.split("\n")) {
+                if (line.startsWith("error=") || line.startsWith("rc=")) {
+                    detail.append("诊断：").append(line).append('\n');
+                }
+            }
+        }
         if (udisk != null && !udisk.isEmpty()) {
             detail.append("端口 1 U 盘：").append(udisk).append('\n');
         }
@@ -449,18 +459,27 @@ public class MainActivity extends Activity {
     private String execRoot(String command) {
         StringBuilder output = new StringBuilder();
         try {
-            ProcessBuilder builder = new ProcessBuilder("su", "-c", command);
-            builder.redirectError(new java.io.File("/dev/null"));
-            Process process = builder.start();
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(process.getInputStream()));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append('\n');
-            }
-            int rc = process.waitFor();
-            if (rc != 0) {
-                output.append("rc=").append(rc).append('\n');
+            ProcessBuilder builder = null;
+            for (String su : SU_CANDIDATES) {
+                try {
+                    builder = new ProcessBuilder(su, "-c", command);
+                    builder.redirectErrorStream(true);
+                    Process probe = builder.start();
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(probe.getInputStream()));
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        output.append(line).append('\n');
+                    }
+                    int rc = probe.waitFor();
+                    if (rc != 0) {
+                        output.append("rc=").append(rc).append('\n');
+                    }
+                    return output.toString();
+                } catch (Exception e) {
+                    output.append("error=").append(e.getClass().getSimpleName())
+                            .append('\n');
+                }
             }
         } catch (Exception e) {
             output.append("error=").append(e.getClass().getSimpleName()).append('\n');

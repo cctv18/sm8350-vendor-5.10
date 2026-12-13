@@ -54,9 +54,25 @@ ffs_mtp_owned() {
     ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -q '/dev/usb-ffs/mtp/ep0'
 }
 
+# Magisk starts service.d scripts in the boot session.  A composition change
+# can restart adbd, which kills that session; run the bind transaction in its
+# own session so the single attach is not interrupted halfway through.
+if [ "${MTP_USB_DETACHED:-0}" != "1" ]; then
+    export MTP_USB_DETACHED=1
+    setsid sh "$0" >>"$LOG" 2>&1 </dev/null &
+    exit 0
+fi
+
 if ! mkdir "$LOCK" 2>/dev/null; then
     pid=$(cat "$LOCK/pid" 2>/dev/null)
+    alive=0
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        case "$cmd" in
+            *00-mtp-usb-init.sh*) alive=1 ;;
+        esac
+    fi
+    if [ "$alive" = "1" ]; then
         exit 0
     fi
     rm -rf "$LOCK" 2>/dev/null
@@ -93,10 +109,11 @@ done
 log "mtp ffs owner wait ${i}s owned=$(ffs_mtp_owned && echo 1 || echo 0)"
 
 # Keep the early "none" controller until the framework has stopped changing
-# sys.usb.config.  No host-visible attach can happen in this window.
+# sys.usb.config.  Three consecutive seconds are enough once MTP ffs is owned;
+# the previous ten-second settle delayed ADB/MTP after boot_completed.
 stable=0
 i=0
-while [ "$i" -lt 45 ] && [ "$stable" -lt 10 ]; do
+while [ "$i" -lt 30 ] && [ "$stable" -lt 3 ]; do
     if [ "$(getprop sys.usb.config)" = "$WANT" ]; then
         stable=$((stable + 1))
     else

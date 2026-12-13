@@ -1,0 +1,121 @@
+--- smali/com/android/mtp/MtpService.smali
++++ smali/com/android/mtp/MtpService.smali
+@@ -16,6 +16,8 @@
+ .field private static final PTP_DIRECTORIES:[Ljava/lang/String;
+ 
+ .field private static sServerHolder:Lcom/android/mtp/MtpService$ServerHolder;
++
++.field private static sAddedStoragePaths:Ljava/util/HashSet;
+ 
+ 
+ # instance fields
+@@ -178,8 +180,79 @@
+     return-object p0
+ .end method
+ 
++.method private static declared-synchronized clearAddedStoragePaths()V
++    .locals 1
++
++    new-instance v0, Ljava/util/HashSet;
++
++    invoke-direct {v0}, Ljava/util/HashSet;-><init>()V
++
++    sput-object v0, Lcom/android/mtp/MtpService;->sAddedStoragePaths:Ljava/util/HashSet;
++
++    return-void
++.end method
++
++.method private static declared-synchronized forgetStoragePath(Ljava/lang/String;)V
++    .locals 1
++
++    sget-object v0, Lcom/android/mtp/MtpService;->sAddedStoragePaths:Ljava/util/HashSet;
++
++    if-eqz v0, :cond_0
++
++    invoke-virtual {v0, p0}, Ljava/util/HashSet;->remove(Ljava/lang/Object;)Z
++
++    move-result v0
++
++    :cond_0
++    return-void
++.end method
++
++.method private static declared-synchronized registerStoragePathIfNew(Ljava/lang/String;)Z
++    .locals 2
++
++    sget-object v0, Lcom/android/mtp/MtpService;->sAddedStoragePaths:Ljava/util/HashSet;
++
++    if-nez v0, :cond_0
++
++    new-instance v0, Ljava/util/HashSet;
++
++    invoke-direct {v0}, Ljava/util/HashSet;-><init>()V
++
++    sput-object v0, Lcom/android/mtp/MtpService;->sAddedStoragePaths:Ljava/util/HashSet;
++
++    :cond_0
++    invoke-virtual {v0, p0}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
++
++    move-result v1
++
++    if-eqz v1, :cond_1
++
++    const/4 v0, 0x0
++
++    return v0
++
++    :cond_1
++    invoke-virtual {v0, p0}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
++
++    move-result v1
++
++    const/4 v0, 0x1
++
++    return v0
++.end method
++
+ .method private addStorage(Landroid/os/storage/StorageVolume;)V
+     .locals 5
++
++    invoke-virtual {p1}, Landroid/os/storage/StorageVolume;->getPath()Ljava/lang/String;
++
++    move-result-object v0
++
++    invoke-static {v0}, Lcom/android/mtp/MtpService;->registerStoragePathIfNew(Ljava/lang/String;)Z
++
++    move-result v0
++
++    if-eqz v0, :cond_dup
+ 
+     .line 230
+     new-instance v0, Ljava/lang/StringBuilder;
+@@ -279,10 +352,19 @@
+     .catchall {:try_start_1 .. :try_end_1} :catchall_0
+ 
+     throw p0
++
++    :cond_dup
++    return-void
+ .end method
+ 
+ .method private removeStorage(Landroid/os/storage/StorageVolume;)V
+-    .locals 1
++    .locals 2
++
++    invoke-virtual {p1}, Landroid/os/storage/StorageVolume;->getPath()Ljava/lang/String;
++
++    move-result-object v0
++
++    invoke-static {v0}, Lcom/android/mtp/MtpService;->forgetStoragePath(Ljava/lang/String;)V
+ 
+     .line 247
+     iget-boolean v0, p0, Lcom/android/mtp/MtpService;->mIsPerfLockAcquired:Z
+@@ -575,6 +657,8 @@
+     invoke-direct {v2, p2, v1}, Lcom/android/mtp/MtpService$ServerHolder;-><init>(Landroid/mtp/MtpServer;Landroid/mtp/MtpDatabase;)V
+ 
+     sput-object v2, Lcom/android/mtp/MtpService;->sServerHolder:Lcom/android/mtp/MtpService$ServerHolder;
++
++    invoke-static {}, Lcom/android/mtp/MtpService;->clearAddedStoragePaths()V
+ 
+     .line 211
+     iget-boolean v1, p0, Lcom/android/mtp/MtpService;->mUnlocked:Z
